@@ -1,5 +1,33 @@
 #include "pch.h"
 #include "AccountInfoStore.h"
+#include "resource.h"
+
+UINT GetResourceId( AccountInfoError value )
+{
+	switch( value )
+	{
+		case AccountInfoError::executablePath: return IDS_ACCOUNT_ERROR_EXECUTABLE_PATH;
+		case AccountInfoError::executableDirectory: return IDS_ACCOUNT_ERROR_EXECUTABLE_DIR;
+		case AccountInfoError::executablePathTooLong: return IDS_ACCOUNT_ERROR_PATH_TOO_LONG;
+		case AccountInfoError::localAppData: return IDS_ACCOUNT_ERROR_LOCAL_APP_DATA;
+		case AccountInfoError::noStorage: return IDS_ACCOUNT_ERROR_NO_STORAGE;
+		case AccountInfoError::openFile: return IDS_ACCOUNT_ERROR_OPEN_FILE;
+		case AccountInfoError::invalidFileSize: return IDS_ACCOUNT_ERROR_FILE_SIZE;
+		case AccountInfoError::readFile: return IDS_ACCOUNT_ERROR_READ_FILE;
+		case AccountInfoError::decryptData: return IDS_ACCOUNT_ERROR_DECRYPT_DATA;
+		case AccountInfoError::invalidDataFormat: return IDS_ACCOUNT_ERROR_INVALID_DATA;
+		case AccountInfoError::tooManyAccounts: return IDS_ACCOUNT_ERROR_TOO_MANY;
+		case AccountInfoError::dataTooLong: return IDS_ACCOUNT_ERROR_DATA_TOO_LONG;
+		case AccountInfoError::encryptData: return IDS_ACCOUNT_ERROR_ENCRYPT_DATA;
+		case AccountInfoError::createTemporaryFile: return IDS_ACCOUNT_ERROR_CREATE_TEMP;
+		case AccountInfoError::openTemporaryFile: return IDS_ACCOUNT_ERROR_OPEN_TEMP;
+		case AccountInfoError::writeFile: return IDS_ACCOUNT_ERROR_WRITE_FILE;
+		case AccountInfoError::updateFile: return IDS_ACCOUNT_ERROR_UPDATE_FILE;
+		case AccountInfoError::success: return IDS_ERROR_SUCCESS;
+		case AccountInfoError::unknown:
+		default: return IDS_ACCOUNT_ERROR_UNKNOWN;
+	}
+}
 
 #include <wincrypt.h>
 #include <shlobj.h>
@@ -23,22 +51,17 @@ namespace
 	{
 		bool success{};
 		CString path;
-		CString error;
+		AccountInfoError error{AccountInfoError::success};
+		DWORD errorDetail{};
 
 		explicit operator bool() const noexcept { return this->success; }
 	};
 
-	CString SystemError( wchar_t const* action, DWORD code = GetLastError() )
+	template<typename Result>
+	void SetSystemError( Result& result, AccountInfoError error, DWORD code = GetLastError() )
 	{
-		wchar_t* message = nullptr;
-		FormatMessageW( FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
-						nullptr, code, 0, reinterpret_cast<LPWSTR>( &message ), 0, nullptr );
-		CString error;
-		error.Format( L"%s (Fehler %lu)%s%s", action, code,
-					  message == nullptr ? L"" : L": ", message == nullptr ? L"" : message );
-		if( message != nullptr )
-			LocalFree( message );
-		return error;
+		result.error = error;
+		result.errorDetail = code;
 	}
 
 	PathResult GetExecutableDirectory()
@@ -50,7 +73,7 @@ namespace
 			DWORD length = GetModuleFileNameW( nullptr, path.data(), static_cast<DWORD>( path.size() ) );
 			if( length == 0 )
 			{
-				result.error = SystemError( L"Pfad der Programmdatei kann nicht ermittelt werden" );
+				SetSystemError( result, AccountInfoError::executablePath );
 				return result;
 			}
 			if( length < path.size() - 1 )
@@ -59,7 +82,7 @@ namespace
 				int separator = result.path.ReverseFind( L'\\' );
 				if( separator < 0 )
 				{
-					result.error = L"Der Programmordner kann nicht ermittelt werden.";
+					result.error = AccountInfoError::executableDirectory;
 					return result;
 				}
 				result.path.Truncate( separator );
@@ -68,7 +91,7 @@ namespace
 			}
 			if( path.size() >= 32768 )
 			{
-				result.error = L"Der Pfad der Programmdatei ist zu lang.";
+				result.error = AccountInfoError::executablePathTooLong;
 				return result;
 			}
 			path.resize( std::min<std::size_t>( path.size() * 2, 32768 ) );
@@ -106,15 +129,15 @@ namespace
 											 nullptr, SHGFP_TYPE_CURRENT, localAppData );
 		if( FAILED( folderResult ) )
 		{
-			result.error.Format( L"Der lokale Anwendungsdatenordner kann nicht ermittelt werden (HRESULT 0x%08lX).",
-							 static_cast<unsigned long>( folderResult ) );
+			result.error = AccountInfoError::localAppData;
+			result.errorDetail = static_cast<DWORD>( folderResult );
 			return result;
 		}
 
 		CString fallbackDirectory = CString( localAppData ) + L"\\" + appDataFolderName;
 		if( not EnsureWritableDirectory( fallbackDirectory ) )
 		{
-			result.error = SystemError( L"Kein beschreibbarer Speicherort für Kontodaten verfügbar" );
+			SetSystemError( result, AccountInfoError::noStorage );
 			return result;
 		}
 
@@ -285,11 +308,11 @@ namespace
 	AccountInfoLoadResult AccountInfoStore::Load()
 {
 	AccountInfoLoadResult result;
-	CString& error = result.error;
 	auto storagePath = GetStoragePath();
 	if( not storagePath )
 	{
-		error = storagePath.error;
+		result.error = storagePath.error;
+		result.errorDetail = storagePath.errorDetail;
 		return result;
 	}
 	CString const& path = storagePath.path;
@@ -301,10 +324,10 @@ namespace
 		DWORD code = GetLastError();
 		if( code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND )
 		{
-			result.success = true;
+			result.error = AccountInfoError::success;
 			return result;
 		}
-		error = SystemError( L"Gespeicherte Kontodaten können nicht geöffnet werden", code );
+		SetSystemError( result, AccountInfoError::openFile, code );
 		return result;
 	}
 
@@ -312,7 +335,7 @@ namespace
 	if( not GetFileSizeEx( file, &fileSize ) || fileSize.QuadPart <= 0 || fileSize.QuadPart > maxFileSize )
 	{
 		CloseHandle( file );
-		error = L"Die Datei mit den gespeicherten Kontodaten hat eine ungültige Größe.";
+		result.error = AccountInfoError::invalidFileSize;
 		return result;
 	}
 
@@ -323,8 +346,8 @@ namespace
 	CloseHandle( file );
 	if( not readResult || bytesRead != encrypted.size() )
 	{
-		error = SystemError( L"Gespeicherte Kontodaten können nicht vollständig gelesen werden",
-							 readError == ERROR_SUCCESS ? ERROR_HANDLE_EOF : readError );
+		SetSystemError( result, AccountInfoError::readFile,
+						readError == ERROR_SUCCESS ? ERROR_HANDLE_EOF : readError );
 		return result;
 	}
 
@@ -332,7 +355,7 @@ namespace
 	DATA_BLOB output{};
 	if( not CryptUnprotectData( &input, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &output ) )
 	{
-		error = SystemError( L"Kontodaten können für diesen Windows-Benutzer nicht entschlüsselt werden" );
+		SetSystemError( result, AccountInfoError::decryptData );
 		return result;
 	}
 
@@ -340,19 +363,19 @@ namespace
 	SecureZeroMemory( output.pbData, output.cbData );
 	LocalFree( output.pbData );
 	if( not parsed )
-		error = L"Die entschlüsselten Kontodaten haben ein ungültiges Format.";
+		result.error = AccountInfoError::invalidDataFormat;
+	else
+		result.error = AccountInfoError::success;
 	result.accounts = std::move( parsed.accounts );
-	result.success = parsed.success;
 	return result;
 }
 
 AccountInfoSaveResult AccountInfoStore::Save( std::vector<AccountInfo> const& accounts )
 {
 	AccountInfoSaveResult result;
-	CString& error = result.error;
 	if( accounts.size() > MaxRecentAccounts )
 	{
-		error = L"Es können höchstens fünf Konten gespeichert werden.";
+		result.error = AccountInfoError::tooManyAccounts;
 		return result;
 	}
 	for( auto const& account : accounts )
@@ -361,7 +384,7 @@ AccountInfoSaveResult AccountInfoStore::Save( std::vector<AccountInfo> const& ac
 			account.bic.GetLength() > 4096 || account.amount.GetLength() > 4096 ||
 			account.purpose.GetLength() > 4096 )
 		{
-			error = L"Die eingegebenen Daten sind zu lang und können nicht gespeichert werden.";
+			result.error = AccountInfoError::dataTooLong;
 			return result;
 		}
 	}
@@ -369,7 +392,8 @@ AccountInfoSaveResult AccountInfoStore::Save( std::vector<AccountInfo> const& ac
 	auto storagePath = GetStoragePath();
 	if( not storagePath )
 	{
-		error = storagePath.error;
+		result.error = storagePath.error;
+		result.errorDetail = storagePath.errorDetail;
 		return result;
 	}
 	CString const& path = storagePath.path;
@@ -391,8 +415,9 @@ AccountInfoSaveResult AccountInfoStore::Save( std::vector<AccountInfo> const& ac
 	if( not CryptProtectData( &input, L"EPC QR Kontodaten", nullptr, nullptr, nullptr,
 							  CRYPTPROTECT_UI_FORBIDDEN, &output ) )
 	{
+		DWORD code = GetLastError();
 		SecureZeroMemory( plain.data(), plain.size() );
-		error = SystemError( L"Kontodaten können nicht verschlüsselt werden" );
+		SetSystemError( result, AccountInfoError::encryptData, code );
 		return result;
 	}
 	SecureZeroMemory( plain.data(), plain.size() );
@@ -401,9 +426,10 @@ AccountInfoSaveResult AccountInfoStore::Save( std::vector<AccountInfo> const& ac
 	CString directory = path.Left( path.ReverseFind( L'\\' ) );
 	if( GetTempFileNameW( directory, L"epc", 0, temporary ) == 0 )
 	{
+		DWORD code = GetLastError();
 		SecureZeroMemory( output.pbData, output.cbData );
 		LocalFree( output.pbData );
-		error = SystemError( L"Temporäre Datei für Kontodaten kann nicht angelegt werden" );
+		SetSystemError( result, AccountInfoError::createTemporaryFile, code );
 		return result;
 	}
 
@@ -411,10 +437,11 @@ AccountInfoSaveResult AccountInfoStore::Save( std::vector<AccountInfo> const& ac
 							  FILE_ATTRIBUTE_NORMAL, nullptr );
 	if( file == INVALID_HANDLE_VALUE )
 	{
+		DWORD code = GetLastError();
 		DeleteFileW( temporary );
 		SecureZeroMemory( output.pbData, output.cbData );
 		LocalFree( output.pbData );
-		error = SystemError( L"Temporäre Datei für Kontodaten kann nicht geöffnet werden" );
+		SetSystemError( result, AccountInfoError::openTemporaryFile, code );
 		return result;
 	}
 
@@ -430,8 +457,8 @@ AccountInfoSaveResult AccountInfoStore::Save( std::vector<AccountInfo> const& ac
 	if( not writeResult || bytesWritten != output.cbData || not flushResult )
 	{
 		DeleteFileW( temporary );
-		error = SystemError( L"Kontodaten können nicht vollständig gespeichert werden",
-						 writeError == ERROR_SUCCESS ? ERROR_WRITE_FAULT : writeError );
+		SetSystemError( result, AccountInfoError::writeFile,
+						writeError == ERROR_SUCCESS ? ERROR_WRITE_FAULT : writeError );
 		return result;
 	}
 
@@ -439,9 +466,9 @@ AccountInfoSaveResult AccountInfoStore::Save( std::vector<AccountInfo> const& ac
 	{
 		DWORD code = GetLastError();
 		DeleteFileW( temporary );
-		error = SystemError( L"Die gespeicherten Kontodaten können nicht aktualisiert werden", code );
+		SetSystemError( result, AccountInfoError::updateFile, code );
 		return result;
 	}
-	result.success = true;
+	result.error = AccountInfoError::success;
 	return result;
 }

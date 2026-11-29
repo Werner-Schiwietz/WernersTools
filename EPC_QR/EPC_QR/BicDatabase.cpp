@@ -1,5 +1,45 @@
 #include "pch.h"
 #include "BicDatabase.h"
+#include "resource.h"
+
+UINT GetResourceId( BicDatabaseError value )
+{
+	switch( value )
+	{
+		case BicDatabaseError::executablePath: return IDS_BIC_ERROR_EXECUTABLE_PATH;
+		case BicDatabaseError::executablePathTooLong: return IDS_BIC_ERROR_PATH_TOO_LONG;
+		case BicDatabaseError::executableDirectory: return IDS_BIC_ERROR_EXECUTABLE_DIR;
+		case BicDatabaseError::localAppData: return IDS_BIC_ERROR_LOCAL_APP_DATA;
+		case BicDatabaseError::noDatabaseStorage: return IDS_BIC_ERROR_NO_STORAGE;
+		case BicDatabaseError::invalidBundesbankCsv: return IDS_BIC_ERROR_INVALID_CSV;
+		case BicDatabaseError::incompleteBundesbankData: return IDS_BIC_ERROR_INCOMPLETE_DATA;
+		case BicDatabaseError::httpsSession: return IDS_BIC_ERROR_HTTPS_SESSION;
+		case BicDatabaseError::bundesbankConnection: return IDS_BIC_ERROR_CONNECTION;
+		case BicDatabaseError::httpsRequest: return IDS_BIC_ERROR_HTTPS_REQUEST;
+		case BicDatabaseError::bundesbankRequest: return IDS_BIC_ERROR_REQUEST;
+		case BicDatabaseError::queryHttpStatus: return IDS_BIC_ERROR_QUERY_STATUS;
+		case BicDatabaseError::httpStatus: return IDS_BIC_ERROR_HTTP_STATUS;
+		case BicDatabaseError::readResponse: return IDS_BIC_ERROR_READ_RESPONSE;
+		case BicDatabaseError::responseTooLarge: return IDS_BIC_ERROR_RESPONSE_TOO_LARGE;
+		case BicDatabaseError::incompleteResponse: return IDS_BIC_ERROR_INCOMPLETE_RESPONSE;
+		case BicDatabaseError::csvNotFound: return IDS_BIC_ERROR_CSV_NOT_FOUND;
+		case BicDatabaseError::invalidCsvLink: return IDS_BIC_ERROR_INVALID_CSV_LINK;
+		case BicDatabaseError::invalidCsvPath: return IDS_BIC_ERROR_INVALID_CSV_PATH;
+		case BicDatabaseError::invalidCsvPathEncoding: return IDS_BIC_ERROR_CSV_PATH_ENCODING;
+		case BicDatabaseError::createTemporaryFile: return IDS_BIC_ERROR_CREATE_TEMP_FILE;
+		case BicDatabaseError::openTemporaryFile: return IDS_BIC_ERROR_OPEN_TEMP_FILE;
+		case BicDatabaseError::writeDatabase: return IDS_BIC_ERROR_WRITE_DATABASE;
+		case BicDatabaseError::updateDatabase: return IDS_BIC_ERROR_UPDATE_DATABASE;
+		case BicDatabaseError::openDatabase: return IDS_BIC_ERROR_OPEN_DATABASE;
+		case BicDatabaseError::invalidDatabaseSize: return IDS_BIC_ERROR_DATABASE_SIZE;
+		case BicDatabaseError::readDatabase: return IDS_BIC_ERROR_READ_DATABASE;
+		case BicDatabaseError::invalidDatabaseRecord: return IDS_BIC_ERROR_INVALID_RECORD;
+		case BicDatabaseError::incompleteDatabase: return IDS_BIC_ERROR_INCOMPLETE_DATABASE;
+		case BicDatabaseError::success: return IDS_ERROR_SUCCESS;
+		case BicDatabaseError::unknown:
+		default: return IDS_BIC_ERROR_UNKNOWN;
+	}
+}
 
 #include <winhttp.h>
 #include <shlobj.h>
@@ -42,7 +82,8 @@ namespace
 	{
 		bool success{};
 		T value{};
-		CString error;
+		BicDatabaseError error{BicDatabaseError::success};
+		DWORD errorDetail{};
 
 		explicit operator bool() const noexcept { return this->success; }
 
@@ -57,7 +98,8 @@ namespace
 	struct StatusResult
 	{
 		bool success{};
-		CString error;
+		BicDatabaseError error{BicDatabaseError::success};
+		DWORD errorDetail{};
 
 		explicit operator bool() const noexcept { return this->success; }
 	};
@@ -70,17 +112,11 @@ namespace
 
 	std::unordered_map<std::string, BankRecord> bankByBlz;
 
-	CString SystemError( wchar_t const* action, DWORD code = GetLastError() )
+	template<typename Result>
+	void SetSystemError( Result& result, BicDatabaseError error, DWORD code = GetLastError() )
 	{
-		wchar_t* message = nullptr;
-		FormatMessageW( FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
-						nullptr, code, 0, reinterpret_cast<LPWSTR>( &message ), 0, nullptr );
-		CString error;
-		error.Format( L"%s (Fehler %lu)%s%s", action, code,
-					  message == nullptr ? L"" : L": ", message == nullptr ? L"" : message );
-		if( message != nullptr )
-			LocalFree( message );
-		return error;
+		result.error = error;
+		result.errorDetail = code;
 	}
 
 	bool EnsureWritableDirectory( CString const& directory )
@@ -103,13 +139,17 @@ namespace
 												static_cast<DWORD>( executablePath.size() ) );
 			if( length == 0 )
 			{
-				return {false,{}, SystemError( L"Pfad der Programmdatei kann nicht ermittelt werden" )};
+				OperationResult<CString> result;
+				SetSystemError( result, BicDatabaseError::executablePath );
+				return result;
 			}
 			if( length < executablePath.size() - 1 )
 				break;
 			if( executablePath.size() >= 32768 )
 			{
-				return {false,{}, SystemError( L"Der Pfad der Programmdatei ist zu lang." )};
+				OperationResult<CString> result;
+				result.error = BicDatabaseError::executablePathTooLong;
+				return result;
 			}
 			executablePath.resize( std::min<std::size_t>( executablePath.size() * 2, 32768 ) );
 		}
@@ -118,13 +158,15 @@ namespace
 		int separator = executableDirectory.ReverseFind( L'\\' );
 		if( separator < 0 )
 		{
-			return {false,{}, L"Der Programmordner kann nicht ermittelt werden."};
+			OperationResult<CString> result;
+			result.error = BicDatabaseError::executableDirectory;
+			return result;
 		}
 
 		CString portableDirectory = executableDirectory.Left( separator ) + L"\\" + dataFolderName;
 		if( EnsureWritableDirectory( portableDirectory ) )
 		{
-			return {true, portableDirectory + L"\\" + databaseFileName, {}};
+			return {true, portableDirectory + L"\\" + databaseFileName};
 		}
 
 		wchar_t localAppData[MAX_PATH]{};
@@ -132,16 +174,20 @@ namespace
 											 nullptr, SHGFP_TYPE_CURRENT, localAppData );
 		if( FAILED( folderResult ) )
 		{
-			return {false,{}, SystemError( L"Der lokale Anwendungsdatenordner kann nicht ermittelt werden (HRESULT 0x%08lX).",
-										   static_cast<unsigned long>( folderResult ) )};
+			OperationResult<CString> result;
+			result.error = BicDatabaseError::localAppData;
+			result.errorDetail = static_cast<DWORD>( folderResult );
+			return result;
 		}
 
 		CString fallbackDirectory = CString( localAppData ) + L"\\" + localFolderName;
 		if( not EnsureWritableDirectory( fallbackDirectory ) )
 		{
-			return {false,{}, SystemError( L"Kein beschreibbarer Speicherort für die BIC-Datenbank verfügbar" )};
+			OperationResult<CString> result;
+			SetSystemError( result, BicDatabaseError::noDatabaseStorage );
+			return result;
 		}
-		return {true, fallbackDirectory + L"\\" + databaseFileName, {}};
+		return {true, fallbackDirectory + L"\\" + databaseFileName};
 	}
 
 	bool IsAsciiDigit( char value )
@@ -240,7 +286,7 @@ namespace
 				if( fields.size() < 13 || fields[0] != "Bankleitzahl" ||
 					fields[1] != "Merkmal" || fields[2] != "Bezeichnung" || fields[7] != "BIC" )
 				{
-					result.error = L"Die heruntergeladene Datei hat nicht das erwartete Bundesbank-CSV-Format.";
+					result.error = BicDatabaseError::invalidBundesbankCsv;
 					return result;
 				}
 				headerFound = true;
@@ -260,7 +306,7 @@ namespace
 
 		if( not headerFound || records.size() < 100 )
 		{
-			result.error = L"Die Bundesbank-Datei enthält keine ausreichend vollständige BLZ/BIC-Zuordnung.";
+			result.error = BicDatabaseError::incompleteBundesbankData;
 			return result;
 		}
 		result.value = std::move( records );
@@ -275,7 +321,7 @@ namespace
 										 WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0 );
 		if( session == nullptr )
 		{
-			result.error = SystemError( L"HTTPS-Verbindung kann nicht initialisiert werden" );
+			SetSystemError( result, BicDatabaseError::httpsSession );
 			return result;
 		}
 		WinHttpSetTimeouts( session, 10000, 10000, 15000, 15000 );
@@ -283,7 +329,7 @@ namespace
 		HINTERNET connection = WinHttpConnect( session, bundesbankHost, INTERNET_DEFAULT_HTTPS_PORT, 0 );
 		if( connection == nullptr )
 		{
-			result.error = SystemError( L"Verbindung zur Deutschen Bundesbank fehlgeschlagen" );
+			SetSystemError( result, BicDatabaseError::bundesbankConnection );
 			WinHttpCloseHandle( session );
 			return result;
 		}
@@ -293,7 +339,7 @@ namespace
 													WINHTTP_FLAG_SECURE );
 		if( request == nullptr )
 		{
-			result.error = SystemError( L"HTTPS-Anfrage kann nicht erstellt werden" );
+			SetSystemError( result, BicDatabaseError::httpsRequest );
 			WinHttpCloseHandle( connection );
 			WinHttpCloseHandle( session );
 			return result;
@@ -303,21 +349,22 @@ namespace
 								   WINHTTP_NO_REQUEST_DATA, 0, 0, 0 ) ||
 			not WinHttpReceiveResponse( request, nullptr ) )
 		{
-			result.error = SystemError( L"HTTPS-Anfrage an die Deutsche Bundesbank ist fehlgeschlagen" );
+			SetSystemError( result, BicDatabaseError::bundesbankRequest );
 		}
 		else
 		{
 			DWORD status = 0;
 			DWORD statusSize = sizeof( status );
 			if( not WinHttpQueryHeaders( request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-										 WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
-										 WINHTTP_NO_HEADER_INDEX ) )
+											 WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
+											 WINHTTP_NO_HEADER_INDEX ) )
 			{
-				result.error = SystemError( L"HTTP-Status der Bundesbank-Antwort kann nicht gelesen werden" );
+				SetSystemError( result, BicDatabaseError::queryHttpStatus );
 			}
 			else if( status != HTTP_STATUS_OK )
 			{
-				result.error.Format( L"Die Bundesbank antwortete mit HTTP-Status %lu.", status );
+				result.error = BicDatabaseError::httpStatus;
+				result.errorDetail = status;
 			}
 			else
 			{
@@ -326,7 +373,7 @@ namespace
 					DWORD available = 0;
 					if( not WinHttpQueryDataAvailable( request, &available ) )
 					{
-						result.error = SystemError( L"Daten der Bundesbank-Antwort können nicht gelesen werden" );
+						SetSystemError( result, BicDatabaseError::readResponse );
 						break;
 					}
 					if( available == 0 )
@@ -336,7 +383,7 @@ namespace
 					}
 					if( result.value.size() + available > maxDownloadSize )
 					{
-						result.error = L"Die Bundesbank-Antwort überschreitet die erlaubte Dateigröße.";
+						result.error = BicDatabaseError::responseTooLarge;
 						break;
 					}
 					std::size_t offset = result.value.size();
@@ -345,7 +392,7 @@ namespace
 					if( not WinHttpReadData( request, result.value.data() + offset, available, &bytesRead ) ||
 						bytesRead != available )
 					{
-						result.error = SystemError( L"Bundesbank-Daten wurden nicht vollständig empfangen" );
+						SetSystemError( result, BicDatabaseError::incompleteResponse );
 						result.value.clear();
 						break;
 					}
@@ -367,7 +414,7 @@ namespace
 		std::size_t filePosition = html.find( csvFileName );
 		if( filePosition == std::string::npos )
 		{
-			result.error = L"Auf der Bundesbank-Seite wurde kein aktueller CSV-Download gefunden.";
+			result.error = BicDatabaseError::csvNotFound;
 			return result;
 		}
 		std::size_t quoteStart = html.find_last_of( "\"'", filePosition );
@@ -375,7 +422,7 @@ namespace
 		std::size_t quoteEnd = html.find_first_of( "\"'", filePosition );
 		if( hrefStart == std::string::npos || quoteEnd == std::string::npos || quoteEnd <= quoteStart )
 		{
-			result.error = L"Der aktuelle CSV-Downloadlink auf der Bundesbank-Seite ist ungültig.";
+			result.error = BicDatabaseError::invalidCsvLink;
 			return result;
 		}
 
@@ -386,7 +433,7 @@ namespace
 		if( url.empty() || url.front() != '/' || url.find( ".." ) != std::string::npos ||
 			url.find( csvFileName ) == std::string::npos )
 		{
-			result.error = L"Der gefundene Bundesbank-Downloadlink ist kein gültiger lokaler HTTPS-Pfad.";
+			result.error = BicDatabaseError::invalidCsvPath;
 			return result;
 		}
 
@@ -394,7 +441,7 @@ namespace
 												 static_cast<int>( url.size() ), nullptr, 0 );
 		if( required <= 0 )
 		{
-			result.error = L"Der Bundesbank-Downloadpfad enthält ungültige Zeichen.";
+			result.error = BicDatabaseError::invalidCsvPathEncoding;
 			return result;
 		}
 		result.value.resize( required );
@@ -428,7 +475,7 @@ namespace
 		wchar_t temporary[MAX_PATH]{};
 		if( GetTempFileNameW( directory, L"bic", 0, temporary ) == 0 )
 		{
-			result.error = SystemError( L"Temporäre lokale BIC-Datei kann nicht angelegt werden" );
+			SetSystemError( result, BicDatabaseError::createTemporaryFile );
 			return result;
 		}
 
@@ -438,7 +485,7 @@ namespace
 		{
 			DWORD code = GetLastError();
 			DeleteFileW( temporary );
-			result.error = SystemError( L"Temporäre lokale BIC-Datei kann nicht geöffnet werden", code );
+			SetSystemError( result, BicDatabaseError::openTemporaryFile, code );
 			return result;
 		}
 
@@ -457,15 +504,15 @@ namespace
 		if( not writeResult || bytesWritten != content.size() || not flushResult )
 		{
 			DeleteFileW( temporary );
-			result.error = SystemError( L"Lokale BIC-Datenbank kann nicht vollständig geschrieben werden",
-									writeError == ERROR_SUCCESS ? ERROR_WRITE_FAULT : writeError );
+			SetSystemError( result, BicDatabaseError::writeDatabase,
+							writeError == ERROR_SUCCESS ? ERROR_WRITE_FAULT : writeError );
 			return result;
 		}
 		if( not MoveFileExW( temporary, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH ) )
 		{
 			DWORD code = GetLastError();
 			DeleteFileW( temporary );
-			result.error = SystemError( L"Lokale BIC-Datenbank kann nicht aktualisiert werden", code );
+			SetSystemError( result, BicDatabaseError::updateDatabase, code );
 			return result;
 		}
 		result.success = true;
@@ -485,7 +532,7 @@ namespace
 				result.success = true;
 				return result;
 			}
-			result.error = SystemError( L"Lokale BIC-Datenbank kann nicht geöffnet werden", code );
+			SetSystemError( result, BicDatabaseError::openDatabase, code );
 			return result;
 		}
 
@@ -493,7 +540,7 @@ namespace
 		if( not GetFileSizeEx( file, &size ) || size.QuadPart <= 0 || size.QuadPart > maxDownloadSize )
 		{
 			CloseHandle( file );
-			result.error = L"Die lokale BIC-Datenbank hat eine ungültige Dateigröße.";
+			result.error = BicDatabaseError::invalidDatabaseSize;
 			return result;
 		}
 
@@ -504,8 +551,8 @@ namespace
 		CloseHandle( file );
 		if( not readResult || bytesRead != content.size() )
 		{
-			result.error = SystemError( L"Lokale BIC-Datenbank kann nicht vollständig gelesen werden",
-									 readError == ERROR_SUCCESS ? ERROR_HANDLE_EOF : readError );
+			SetSystemError( result, BicDatabaseError::readDatabase,
+							readError == ERROR_SUCCESS ? ERROR_HANDLE_EOF : readError );
 			return result;
 		}
 
@@ -530,7 +577,7 @@ namespace
 			if( ( fields.size() != 2 && fields.size() != 3 ) || fields[0].size() != 8 ||
 				not std::all_of( fields[0].begin(), fields[0].end(), IsAsciiDigit ) || not IsBic( fields[1] ) )
 			{
-				result.error = L"Die lokale BIC-Datenbank enthält eine ungültige BLZ/BIC-Zuordnung.";
+				result.error = BicDatabaseError::invalidDatabaseRecord;
 				return result;
 			}
 			records[std::string( fields[0] )] = {std::string( fields[1] ),
@@ -538,7 +585,7 @@ namespace
 		}
 		if( records.size() < 100 )
 		{
-			result.error = L"Die lokale BIC-Datenbank ist leer oder unvollständig.";
+			result.error = BicDatabaseError::incompleteDatabase;
 			return result;
 		}
 		result.value = std::move( records );
@@ -552,12 +599,18 @@ BicDatabaseLoadResult BicDatabase::Load()
 	auto databasePath = GetDatabasePath();
 	if( not databasePath )
 	{
-		return {databasePath.error};
+		BicDatabaseLoadResult result;
+		result.error = databasePath.error;
+		result.errorDetail = databasePath.errorDetail;
+		return result;
 	}
 	auto loaded = LoadLocalDatabase( databasePath.value );
 	if( not loaded )
 	{
-		return {loaded.error};
+		BicDatabaseLoadResult result;
+		result.error = loaded.error;
+		result.errorDetail = loaded.errorDetail;
+		return result;
 	}
 
 	if( loaded.value.empty() )
@@ -567,13 +620,19 @@ BicDatabaseLoadResult BicDatabase::Load()
 		
 		if( auto legacyResult = LoadLocalDatabase( legacyPath ); not legacyResult )
 		{
-			return {legacyResult.error};
+			BicDatabaseLoadResult result;
+			result.error = legacyResult.error;
+			result.errorDetail = legacyResult.errorDetail;
+			return result;
 		}
 		else if( not legacyResult.value.empty() )
 		{
 			if( auto writeResult = WriteDatabaseFile( databasePath.value, legacyResult.value ); not writeResult )
 			{
-				return {writeResult.error};
+				BicDatabaseLoadResult result;
+				result.error = writeResult.error;
+				result.errorDetail = writeResult.errorDetail;
+				return result;
 			}
 			loaded.value = std::move( legacyResult.value );
 		}
@@ -628,10 +687,12 @@ BicLookupResult BicDatabase::FindGermanIbanBic( CString const& iban )
 BicDatabaseUpdateResult BicDatabase::UpdateFromInternet()
 {
 	BicDatabaseUpdateResult result;
+	result.error = BicDatabaseError::unknown;
 	auto pageResult = HttpGet( bundesbankPage );
 	if( not pageResult )
 	{
 		result.error = pageResult.error;
+		result.errorDetail = pageResult.errorDetail;
 		return result;
 	}
 
@@ -639,6 +700,7 @@ BicDatabaseUpdateResult BicDatabase::UpdateFromInternet()
 	if( not csvPathResult )
 	{
 		result.error = csvPathResult.error;
+		result.errorDetail = csvPathResult.errorDetail;
 		return result;
 	}
 
@@ -646,6 +708,7 @@ BicDatabaseUpdateResult BicDatabase::UpdateFromInternet()
 	if( not csvResult )
 	{
 		result.error = csvResult.error;
+		result.errorDetail = csvResult.errorDetail;
 		return result;
 	}
 
@@ -653,6 +716,7 @@ BicDatabaseUpdateResult BicDatabase::UpdateFromInternet()
 	if( not parseResult )
 	{
 		result.error = parseResult.error;
+		result.errorDetail = parseResult.errorDetail;
 		return result;
 	}
 	auto downloaded = std::move( parseResult.value );
@@ -661,17 +725,19 @@ BicDatabaseUpdateResult BicDatabase::UpdateFromInternet()
 	if( not databasePath )
 	{
 		result.error = databasePath.error;
+		result.errorDetail = databasePath.errorDetail;
 		return result;
 	}
 	auto writeResult = WriteDatabaseFile( databasePath.value, downloaded );
 	if( not writeResult )
 	{
 		result.error = writeResult.error;
+		result.errorDetail = writeResult.errorDetail;
 		return result;
 	}
 
 	bankByBlz = std::move( downloaded );
 	result.updatedCount = bankByBlz.size();
-	result.success = true;
+	result.error = BicDatabaseError::success;
 	return result;
 }

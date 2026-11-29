@@ -25,6 +25,46 @@ namespace
 		return str;
 	}
 
+	CString FormatSystemErrorMessage( CString const& message, DWORD detail )
+	{
+		wchar_t* systemMessage = nullptr;
+		FormatMessageW( FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+					nullptr, detail, 0, reinterpret_cast<LPWSTR>( &systemMessage ), 0, nullptr );
+		CString systemDetails = systemMessage == nullptr ? CString{} : CString( systemMessage );
+		if( systemMessage != nullptr )
+			LocalFree( systemMessage );
+		systemDetails.Trim();
+		CString format = LoadResourceString( IDS_ERROR_SYSTEM_DETAIL );
+		CString formattedMessage;
+		formattedMessage.Format( format, message.GetString(), detail,
+							 systemDetails.IsEmpty() ? L"" : L": ", systemDetails.GetString() );
+		return formattedMessage;
+	}
+
+	CString BicDatabaseErrorMessage( BicDatabaseError error, DWORD detail )
+	{
+		CString message = LoadResourceString( GetResourceId(error) );
+		if( error == BicDatabaseError::httpStatus || error == BicDatabaseError::localAppData )
+		{
+			CString formattedMessage;
+			formattedMessage.Format( message, detail );
+			return formattedMessage;
+		}
+		return detail == 0 ? message : FormatSystemErrorMessage( message, detail );
+	}
+
+	CString AccountInfoErrorMessage( AccountInfoError error, DWORD detail )
+	{
+		CString message = LoadResourceString( GetResourceId(error) );
+		if( error == AccountInfoError::localAppData )
+		{
+			CString formattedMessage;
+			formattedMessage.Format( message, detail );
+			return formattedMessage;
+		}
+		return detail == 0 ? message : FormatSystemErrorMessage( message, detail );
+	}
+
 	CString AccountLabel( AccountInfo const& account )
 	{
 		return account.name + _T(" | ") + account.iban;
@@ -134,7 +174,7 @@ BOOL EPC_QRDlg::OnInitDialog()
 	this->toolTip.SetMaxTipWidth( 400 ); // Aktiviert mehrzeilige Tooltips (max. 300 Pixel breit)
 	this->toolTip.AddTool( this->GetDlgItem( IDC_BTN_TOCLIPBOARD ), LoadResourceString(IDS_TOOLTIP_COPY_QR) );
 	this->toolTip.AddTool( this->GetDlgItem( IDC_BTN_UPDATE_BIC_DATABASE ), LoadResourceString(IDS_TOOLTIP_UPDATE_BIC_DATABASE) );
-	this->toolTip.AddTool( this->GetDlgItem( IDC_EDIT_IBAN ), _T("Bankname wird anhand der deutschen IBAN ermittelt.") );
+	this->toolTip.AddTool( this->GetDlgItem( IDC_EDIT_IBAN ), LoadResourceString(IDS_TOOLTIP_IBAN_BANKNAME) );
 	this->toolTip.Activate( TRUE );
 
     this->SetIcon( this->icon, TRUE );
@@ -171,12 +211,14 @@ BOOL EPC_QRDlg::OnInitDialog()
 	else
 	{
 		this->recentAccountsCtrl.EnableWindow( FALSE );
-		this->MessageBox( accountLoadResult.error, _T("Kontodaten"), MB_ICONWARNING );
+		this->MessageBox( AccountInfoErrorMessage( accountLoadResult.error, accountLoadResult.errorDetail ),
+					  _T("Kontodaten"), MB_ICONWARNING );
 	}
 
 	auto bicDatabaseLoadResult = BicDatabase::Load();
 	if( not bicDatabaseLoadResult )
-		this->MessageBox( bicDatabaseLoadResult.error, _T("BIC-Datenbank"), MB_ICONWARNING );
+		this->MessageBox( BicDatabaseErrorMessage( bicDatabaseLoadResult.error, bicDatabaseLoadResult.errorDetail ),
+					  _T("BIC-Datenbank"), MB_ICONWARNING );
 	else
 		this->OnIbanChanged();
 
@@ -296,18 +338,11 @@ void EPC_QRDlg::GenerateQr(EPCString const & epc)
 
     this->qrCodeCtrl.Clear();
 
-    switch( epc.code )
-    {
-		case EPCString_Error::notinitialized:
-		case EPCString_Error::success:
-			break;
-
-        case EPCString_Error::NAME:        this->MessageBox( _T("Empfaengername fehlt."), _T("Fehler"), MB_ICONWARNING ); break;
-        case EPCString_Error::IBAN:        this->MessageBox( _T("IBAN ist ungueltig."), _T("Fehler"), MB_ICONWARNING ); break;
-        case EPCString_Error::BIC:         this->MessageBox( _T("BIC ist ungueltig oder fehlt."), _T("Fehler"), MB_ICONWARNING ); break;
-        case EPCString_Error::Ref_Purpose: this->MessageBox( _T("Entweder Referenz ODER Verwendungszweck angeben."), _T("Fehler"), MB_ICONWARNING ); break;
-        default:                           this->MessageBox( _T("Unbekannter Eingabefehler."), _T("Fehler"), MB_ICONWARNING ); break;
-    }
+	if( not Success(epc.code) )
+	{
+		UINT resourceId = GetResourceId( epc.code );
+		this->MessageBox( LoadResourceString(resourceId), _T("Fehler"), MB_ICONWARNING );
+	}
 }
 
 void EPC_QRDlg::OnCancel()
@@ -352,7 +387,8 @@ void EPC_QRDlg::SaveAccountInfoIfChanged()
 
         auto saveResult = AccountInfoStore::Save( this->recentAccounts );
         if( not saveResult )
-            this->MessageBox( saveResult.error, _T("Kontodaten konnten nicht gespeichert werden"), MB_ICONWARNING );
+            this->MessageBox( AccountInfoErrorMessage( saveResult.error, saveResult.errorDetail ),
+                          _T("Kontodaten konnten nicht gespeichert werden"), MB_ICONWARNING );
     }
 }
 
@@ -388,7 +424,8 @@ void EPC_QRDlg::OnUpdateBicDatabase()
     }
     else
     {
-        this->MessageBox( updateResult.error, _T("BIC-Datenbank konnte nicht aktualisiert werden"), MB_ICONWARNING );
+        this->MessageBox( BicDatabaseErrorMessage( updateResult.error, updateResult.errorDetail ),
+                      _T("BIC-Datenbank konnte nicht aktualisiert werden"), MB_ICONWARNING );
     }
 }
 
@@ -400,13 +437,13 @@ void EPC_QRDlg::OnIbanChanged()
     CString bankTooltip;
     if( lookupResult && not lookupResult.bankName.IsEmpty() )
     {
-        bankTooltip = _T("Bank: ");
+        bankTooltip = LoadResourceString(IDS_TOOLTIP_IBAN_BANK_PREFIX);
         bankTooltip += lookupResult.bankName;
     }
     else if( NormalizeIban( iban ).Left( 2 ) == _T("DE") )
-        bankTooltip = _T("Für diese deutsche IBAN ist kein Bankname in der lokalen Datenbank verfügbar.");
+        bankTooltip = LoadResourceString(IDS_TOOLTIP_IBAN_BANK_MISSING);
     else
-        bankTooltip = _T("Der Bankname kann nur für deutsche IBANs aus der lokalen Datenbank ermittelt werden.");
+        bankTooltip = LoadResourceString(IDS_TOOLTIP_IBAN_NOT_GERMAN);
     this->toolTip.UpdateTipText( bankTooltip, this->GetDlgItem( IDC_EDIT_IBAN ) );
     if( lookupResult )
     {

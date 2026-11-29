@@ -2,6 +2,32 @@
 
 #include <vector>
 
+enum class AccountInfoError
+{
+	success,
+	executablePath,
+	executableDirectory,
+	executablePathTooLong,
+	localAppData,
+	noStorage,
+	openFile,
+	invalidFileSize,
+	readFile,
+	decryptData,
+	invalidDataFormat,
+	tooManyAccounts,
+	dataTooLong,
+	encryptData,
+	createTemporaryFile,
+	openTemporaryFile,
+	writeFile,
+	updateFile,
+	unknown
+};
+
+inline bool Success( AccountInfoError value ) { return value == AccountInfoError::success; }
+UINT GetResourceId( AccountInfoError value );
+
 struct AccountInfo
 {
 	CString name;
@@ -15,19 +41,19 @@ struct AccountInfo
 
 struct AccountInfoLoadResult
 {
-	bool success{};
+	AccountInfoError error{AccountInfoError::unknown};
+	DWORD errorDetail{};
 	std::vector<AccountInfo> accounts;
-	CString error;
 
-	explicit operator bool() const noexcept { return this->success; }
+	explicit operator bool() const noexcept { return Success(this->error); }
 };
 
 struct AccountInfoSaveResult
 {
-	bool success{};
-	CString error;
+	AccountInfoError error{AccountInfoError::unknown};
+	DWORD errorDetail{};
 
-	explicit operator bool() const noexcept { return this->success; }
+	explicit operator bool() const noexcept { return Success(this->error); }
 };
 
 class AccountInfoStore

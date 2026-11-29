@@ -2,25 +2,59 @@
 
 #include <cstddef>
 
+enum class BicDatabaseError
+{
+	success,
+	executablePath,
+	executablePathTooLong,
+	executableDirectory,
+	localAppData,
+	noDatabaseStorage,
+	invalidBundesbankCsv,
+	incompleteBundesbankData,
+	httpsSession,
+	bundesbankConnection,
+	httpsRequest,
+	bundesbankRequest,
+	queryHttpStatus,
+	httpStatus,
+	readResponse,
+	responseTooLarge,
+	incompleteResponse,
+	csvNotFound,
+	invalidCsvLink,
+	invalidCsvPath,
+	invalidCsvPathEncoding,
+	createTemporaryFile,
+	openTemporaryFile,
+	writeDatabase,
+	updateDatabase,
+	openDatabase,
+	invalidDatabaseSize,
+	readDatabase,
+	invalidDatabaseRecord,
+	incompleteDatabase,
+	unknown
+};
+
+inline bool Success( BicDatabaseError value ) { return value == BicDatabaseError::success; }
+UINT GetResourceId( BicDatabaseError value );
+
 struct BicDatabaseLoadResult
 {
-	bool success =  true;
-	CString error;
+	BicDatabaseError error{BicDatabaseError::success};
+	DWORD errorDetail{};
 
-	BicDatabaseLoadResult() = default;
-	BicDatabaseLoadResult( CString error ) : error{error}, success{false} {}
-
-	explicit operator bool() const noexcept { return this->success; }
-	operator CString const &() const noexcept { return this->error; }
+	explicit operator bool() const noexcept { return Success(this->error); }
 };
 
 struct BicDatabaseUpdateResult
 {
-	bool success{};
+	BicDatabaseError error{BicDatabaseError::success};
+	DWORD errorDetail{};
 	std::size_t updatedCount{};
-	CString error;
 
-	explicit operator bool() const noexcept { return this->success; }
+	explicit operator bool() const noexcept { return Success(this->error); }
 };
 
 struct BicLookupResult

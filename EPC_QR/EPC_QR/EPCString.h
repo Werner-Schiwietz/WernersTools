@@ -24,7 +24,8 @@ enum class EPCString_Error
 	Ref_Purpose,
 	notinitialized
 };
-inline bool Success( EPCString_Error value ) { return value==EPCString_Error::success; }
+inline bool Success( EPCString_Error value ) { return value == EPCString_Error::success; }
+UINT GetResourceId( EPCString_Error value );
 
 struct EPCString
 {

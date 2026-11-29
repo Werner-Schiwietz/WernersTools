@@ -2,6 +2,22 @@
 
 #include "EPCString.h"
 #include "EPCAmount.h"
+#include "resource.h"
+
+UINT GetResourceId( EPCString_Error value )
+{
+    switch( value )
+    {
+        case EPCString_Error::NAME:        return IDS_ERROR_NAME;
+        case EPCString_Error::IBAN:        return IDS_ERROR_IBAN;
+        case EPCString_Error::BIC:         return IDS_ERROR_BIC;
+        case EPCString_Error::Ref_Purpose: return IDS_ERROR_REF_PURPOSE;
+        case EPCString_Error::success:     return IDS_ERROR_SUCCESS;
+        case EPCString_Error::notinitialized:
+        case EPCString_Error::AMOUNT:
+        default:                           return IDS_ERROR_UNKNOWN;
+    }
+}
 
 namespace
 {
