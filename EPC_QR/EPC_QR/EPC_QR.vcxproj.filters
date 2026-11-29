@@ -18,6 +18,9 @@
     <ClInclude Include="AccountInfoStore.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="DataBlobGuard.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="BicDatabase.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -66,6 +69,9 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="AccountInfoStore.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="DataBlobGuard.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="BicDatabase.cpp">

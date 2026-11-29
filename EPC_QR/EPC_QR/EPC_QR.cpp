@@ -6,6 +6,7 @@
 #include "framework.h"
 #include "EPC_QR.h"
 #include "EPC_QRDlg.h"
+#include <afxole.h>
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -52,6 +53,11 @@ BOOL CEPCQRApp::InitInstance()
 
 	CWinApp::InitInstance();
 
+	if( not AfxOleInit() )
+	{
+		AfxMessageBox( IDS_OLE_INIT_FAILED, MB_ICONERROR );
+		return FALSE;
+	}
 
 	AfxEnableControlContainer();
 

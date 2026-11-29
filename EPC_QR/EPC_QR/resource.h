@@ -40,6 +40,7 @@
 #define IDS_PFLICHTFELD                 8009
 #define IDS_PFLICHTFELD_IBAN            8010
 #define IDS_PFLICHTFELD_BIC             8011
+#define IDS_TOOLTIP_DRAG_QR             8012
 #define IDS_ERROR_NAME                   8020
 #define IDS_ERROR_IBAN                   8021
 #define IDS_ERROR_BIC                    8022
@@ -95,6 +96,7 @@
 #define IDS_ACCOUNT_ERROR_WRITE_FILE     8085
 #define IDS_ACCOUNT_ERROR_UPDATE_FILE    8086
 #define IDS_ACCOUNT_ERROR_UNKNOWN        8087
+#define IDS_OLE_INIT_FAILED              8088
 
 // Next default values for new objects
 // 

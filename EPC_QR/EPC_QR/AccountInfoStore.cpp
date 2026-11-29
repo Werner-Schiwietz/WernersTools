@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "AccountInfoStore.h"
+#include "DataBlobGuard.h"
 #include "resource.h"
 
 UINT GetResourceId( AccountInfoError value )
@@ -33,6 +34,7 @@ UINT GetResourceId( AccountInfoError value )
 #include <shlobj.h>
 #include <algorithm>
 #include <cstring>
+#include <type_traits>
 #include <vector>
 
 #pragma comment( lib, "Crypt32.lib" )
@@ -57,11 +59,14 @@ namespace
 		explicit operator bool() const noexcept { return this->success; }
 	};
 
-	template<typename Result>
-	void SetSystemError( Result& result, AccountInfoError error, DWORD code = GetLastError() )
+	template<typename Result, typename Error>
+	Result MakeSystemError( Error error, DWORD code = GetLastError() )
 	{
+		static_assert( std::is_enum_v<Error> );
+		Result result;
 		result.error = error;
 		result.errorDetail = code;
+		return result;
 	}
 
 	PathResult GetExecutableDirectory()
@@ -73,8 +78,7 @@ namespace
 			DWORD length = GetModuleFileNameW( nullptr, path.data(), static_cast<DWORD>( path.size() ) );
 			if( length == 0 )
 			{
-				SetSystemError( result, AccountInfoError::executablePath );
-				return result;
+				return MakeSystemError<PathResult>( AccountInfoError::executablePath );
 			}
 			if( length < path.size() - 1 )
 			{
@@ -137,8 +141,7 @@ namespace
 		CString fallbackDirectory = CString( localAppData ) + L"\\" + appDataFolderName;
 		if( not EnsureWritableDirectory( fallbackDirectory ) )
 		{
-			SetSystemError( result, AccountInfoError::noStorage );
-			return result;
+			return MakeSystemError<PathResult>( AccountInfoError::noStorage );
 		}
 
 		result.path = fallbackDirectory + L"\\" + dataFileName;
@@ -327,8 +330,7 @@ namespace
 			result.error = AccountInfoError::success;
 			return result;
 		}
-		SetSystemError( result, AccountInfoError::openFile, code );
-		return result;
+		return MakeSystemError<AccountInfoLoadResult>( AccountInfoError::openFile, code );
 	}
 
 	LARGE_INTEGER fileSize{};
@@ -346,22 +348,18 @@ namespace
 	CloseHandle( file );
 	if( not readResult || bytesRead != encrypted.size() )
 	{
-		SetSystemError( result, AccountInfoError::readFile,
-						readError == ERROR_SUCCESS ? ERROR_HANDLE_EOF : readError );
-		return result;
+		return MakeSystemError<AccountInfoLoadResult>( AccountInfoError::readFile,
+											readError == ERROR_SUCCESS ? ERROR_HANDLE_EOF : readError );
 	}
 
 	DATA_BLOB input{ bytesRead, encrypted.data() };
-	DATA_BLOB output{};
-	if( not CryptUnprotectData( &input, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &output ) )
+	DataBlobGuard output;
+	if( not CryptUnprotectData( &input, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &output.blob ) )
 	{
-		SetSystemError( result, AccountInfoError::decryptData );
-		return result;
+		return MakeSystemError<AccountInfoLoadResult>( AccountInfoError::decryptData );
 	}
 
-	auto parsed = ReadAccountInfoList( output.pbData, output.cbData );
-	SecureZeroMemory( output.pbData, output.cbData );
-	LocalFree( output.pbData );
+	auto parsed = ReadAccountInfoList( output.blob.pbData, output.blob.cbData );
 	if( not parsed )
 		result.error = AccountInfoError::invalidDataFormat;
 	else
@@ -417,8 +415,7 @@ AccountInfoSaveResult AccountInfoStore::Save( std::vector<AccountInfo> const& ac
 	{
 		DWORD code = GetLastError();
 		SecureZeroMemory( plain.data(), plain.size() );
-		SetSystemError( result, AccountInfoError::encryptData, code );
-		return result;
+		return MakeSystemError<AccountInfoSaveResult>( AccountInfoError::encryptData, code );
 	}
 	SecureZeroMemory( plain.data(), plain.size() );
 
@@ -429,8 +426,7 @@ AccountInfoSaveResult AccountInfoStore::Save( std::vector<AccountInfo> const& ac
 		DWORD code = GetLastError();
 		SecureZeroMemory( output.pbData, output.cbData );
 		LocalFree( output.pbData );
-		SetSystemError( result, AccountInfoError::createTemporaryFile, code );
-		return result;
+		return MakeSystemError<AccountInfoSaveResult>( AccountInfoError::createTemporaryFile, code );
 	}
 
 	HANDLE file = CreateFileW( temporary, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
@@ -441,8 +437,7 @@ AccountInfoSaveResult AccountInfoStore::Save( std::vector<AccountInfo> const& ac
 		DeleteFileW( temporary );
 		SecureZeroMemory( output.pbData, output.cbData );
 		LocalFree( output.pbData );
-		SetSystemError( result, AccountInfoError::openTemporaryFile, code );
-		return result;
+		return MakeSystemError<AccountInfoSaveResult>( AccountInfoError::openTemporaryFile, code );
 	}
 
 	DWORD bytesWritten = 0;
@@ -457,17 +452,15 @@ AccountInfoSaveResult AccountInfoStore::Save( std::vector<AccountInfo> const& ac
 	if( not writeResult || bytesWritten != output.cbData || not flushResult )
 	{
 		DeleteFileW( temporary );
-		SetSystemError( result, AccountInfoError::writeFile,
-						writeError == ERROR_SUCCESS ? ERROR_WRITE_FAULT : writeError );
-		return result;
+		return MakeSystemError<AccountInfoSaveResult>( AccountInfoError::writeFile,
+											writeError == ERROR_SUCCESS ? ERROR_WRITE_FAULT : writeError );
 	}
 
 	if( not MoveFileExW( temporary, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH ) )
 	{
 		DWORD code = GetLastError();
 		DeleteFileW( temporary );
-		SetSystemError( result, AccountInfoError::updateFile, code );
-		return result;
+		return MakeSystemError<AccountInfoSaveResult>( AccountInfoError::updateFile, code);
 	}
 	result.error = AccountInfoError::success;
 	return result;

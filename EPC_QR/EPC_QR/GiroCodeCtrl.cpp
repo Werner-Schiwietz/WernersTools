@@ -5,17 +5,69 @@
 #include "GiroCodeCtrl.h"
 #include "qrcodegen.hpp"
 #include "GlobalAllocGuard.h"
+#include <afxole.h>
+#include <cstdlib>
 
 //using qrcodegen::QrCode;
 
 BEGIN_MESSAGE_MAP( GiroCodeCtrl, CStatic )
     ON_WM_PAINT()
     ON_WM_ERASEBKGND()
+    ON_WM_LBUTTONDOWN()
+    ON_WM_LBUTTONUP()
+    ON_WM_MOUSEMOVE()
 END_MESSAGE_MAP()
 
 BOOL GiroCodeCtrl::OnEraseBkgnd( CDC* )
 {
     return TRUE;
+}
+
+void GiroCodeCtrl::OnLButtonDown( UINT flags, CPoint point )
+{
+    this->dragStartPoint = point;
+    this->dragStarted = false;
+    this->SetCapture();
+    CStatic::OnLButtonDown( flags, point );
+}
+
+void GiroCodeCtrl::OnLButtonUp( UINT flags, CPoint point )
+{
+    this->dragStarted = false;
+    if( GetCapture() == this )
+        ReleaseCapture();
+    CStatic::OnLButtonUp( flags, point );
+}
+
+void GiroCodeCtrl::OnMouseMove( UINT flags, CPoint point )
+{
+    if( not this->dragStarted && ( flags & MK_LBUTTON ) != 0 && this->epcData && not this->modules.empty() )
+    {
+        int dragX = GetSystemMetrics( SM_CXDRAG );
+        int dragY = GetSystemMetrics( SM_CYDRAG );
+        if( std::abs( point.x - this->dragStartPoint.x ) >= dragX || std::abs( point.y - this->dragStartPoint.y ) >= dragY )
+        {
+            this->dragStarted = true;
+            CopyToClipboardError error{};
+            HBITMAP bitmap = this->CreateQrBitmap( 10, error );
+            if( bitmap != nullptr )
+            {
+                COleDataSource dataSource;
+                FORMATETC format{ CF_BITMAP, nullptr, DVASPECT_CONTENT, -1, TYMED_GDI };
+                STGMEDIUM medium{};
+                medium.tymed = TYMED_GDI;
+                medium.hBitmap = bitmap;
+                dataSource.CacheData( CF_BITMAP, &medium, &format );
+                dataSource.DoDragDrop( DROPEFFECT_COPY );
+            }
+            else
+            {
+                TRACE( "Could not create QR bitmap for drag-and-drop (error %d).\n", static_cast<int>( error ) );
+            }
+        }
+    }
+
+    CStatic::OnMouseMove( flags, point );
 }
 
 void GiroCodeCtrl::OnPaint()
@@ -109,6 +161,55 @@ void GiroCodeCtrl::Clear()
         this->Invalidate();
 }
 
+HBITMAP GiroCodeCtrl::CreateQrBitmap( int pixelsPerModule, CopyToClipboardError& error ) const
+{
+    error = CopyToClipboardError::bitmap;
+    if( not this->epcData || this->modules.empty() || pixelsPerModule < 1 )
+    {
+        error = CopyToClipboardError::nodata;
+        return nullptr;
+    }
+
+    int qrSize = static_cast<int>( this->modules.size() );
+    int quietZone = 4;
+    int totalModules = qrSize + quietZone * 2;
+    int imageSize = totalModules * pixelsPerModule;
+
+    CClientDC screenDC( nullptr );
+    CDC memDC;
+    if( not memDC.CreateCompatibleDC( &screenDC ) )
+    {
+        error = CopyToClipboardError::devicecontext;
+        return nullptr;
+    }
+
+    CBitmap bitmap;
+    if( not bitmap.CreateCompatibleBitmap( &screenDC, imageSize, imageSize ) )
+        return nullptr;
+
+    CBitmap* oldBitmap = memDC.SelectObject( &bitmap );
+    if( oldBitmap == nullptr )
+        return nullptr;
+
+    memDC.FillSolidRect( 0, 0, imageSize, imageSize, RGB( 255, 255, 255 ) );
+    for( int y = 0; y < qrSize; ++y )
+    {
+        for( int x = 0; x < qrSize; ++x )
+        {
+            if( this->modules[y][x] )
+            {
+                int px = ( x + quietZone ) * pixelsPerModule;
+                int py = ( y + quietZone ) * pixelsPerModule;
+                memDC.FillSolidRect( px, py, pixelsPerModule, pixelsPerModule, RGB( 0, 0, 0 ) );
+            }
+        }
+    }
+
+    memDC.SelectObject( oldBitmap );
+    error = CopyToClipboardError::none;
+    return static_cast<HBITMAP>( bitmap.Detach() );
+}
+
 CopyToClipboardError GiroCodeCtrl::CopyToClipboard( GiroCodeCtrl::toCB was, int pixelsPerModule ) const
 {
 	if( not this->epcData )
@@ -128,43 +229,11 @@ CopyToClipboardError GiroCodeCtrl::CopyToClipboard( GiroCodeCtrl::toCB was, int 
 	
 	if( was & toCB::qr )
 	{
-		int quietZone    = 4;
-		int totalModules = qrSize + quietZone * 2;
-		int imageSize    = totalModules * pixelsPerModule;
+		CopyToClipboardError bitmapError{};
+		HBITMAP clipboardBitmap = this->CreateQrBitmap( pixelsPerModule, bitmapError );
+		if( clipboardBitmap == nullptr )
+			return bitmapError;
 
-		// 1. Speicherkontext und Bitmap in hoher Auflösung erstellen (z.B. 10 px pro Modul -> ca. 330x330 px)
-		CClientDC screenDC( nullptr );
-		CDC memDC;
-		if( not memDC.CreateCompatibleDC( &screenDC ) )
-			return CopyToClipboardError::devicecontext;
-
-		CBitmap bitmap;
-		if( not bitmap.CreateCompatibleBitmap( &screenDC, imageSize, imageSize ) )
-			return CopyToClipboardError::bitmap;
-
-		CBitmap* oldBitmap = memDC.SelectObject( &bitmap );
-
-		// Weißer Hintergrund inkl. Ruhezone
-		memDC.FillSolidRect( 0, 0, imageSize, imageSize, RGB( 255, 255, 255 ) );
-
-		// Schwarze Module pixelgenau zeichnen (null Unschärfe!)
-		for( int y = 0; y < qrSize; ++y )
-		{
-			for( int x = 0; x < qrSize; ++x )
-			{
-				if( this->modules[y][x] )
-				{
-					int px = ( x + quietZone ) * pixelsPerModule;
-					int py = ( y + quietZone ) * pixelsPerModule;
-					memDC.FillSolidRect( px, py, pixelsPerModule, pixelsPerModule, RGB( 0, 0, 0 ) );
-				}
-			}
-		}
-
-		memDC.SelectObject( oldBitmap );
-
-		// Format A: Das Bild (CF_BITMAP)
-		HBITMAP clipboardBitmap = static_cast<HBITMAP>( bitmap.Detach() );
 		if( ::SetClipboardData( CF_BITMAP, clipboardBitmap ) == nullptr )
 		{
 			::DeleteObject( clipboardBitmap );

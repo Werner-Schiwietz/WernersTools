@@ -40,8 +40,15 @@ protected:
     DECLARE_MESSAGE_MAP()
     afx_msg void OnPaint();
     afx_msg BOOL OnEraseBkgnd( CDC* dc );
+    afx_msg void OnLButtonDown( UINT flags, CPoint point );
+    afx_msg void OnLButtonUp( UINT flags, CPoint point );
+    afx_msg void OnMouseMove( UINT flags, CPoint point );
 
 private:
+    HBITMAP CreateQrBitmap( int pixelsPerModule, CopyToClipboardError& error ) const;
+    CPoint dragStartPoint{};
+    bool dragStarted{};
+
     std::vector<std::vector<bool>>	modules;
 	EPCString						epcData;
 

@@ -80,12 +80,11 @@ namespace
 	template<typename T>
 	struct OperationResult
 	{
-		bool success{};
 		T value{};
-		BicDatabaseError error{BicDatabaseError::success};
+		BicDatabaseError error{BicDatabaseError::unknown};
 		DWORD errorDetail{};
 
-		explicit operator bool() const noexcept { return this->success; }
+		explicit operator bool() const noexcept { return Success(this->error); }
 
 		template<typename U = T>
 		auto c_str() const noexcept -> decltype( StringData( std::declval<U const&>() ) )
@@ -97,11 +96,10 @@ namespace
 
 	struct StatusResult
 	{
-		bool success{};
-		BicDatabaseError error{BicDatabaseError::success};
+		BicDatabaseError error{BicDatabaseError::unknown};
 		DWORD errorDetail{};
 
-		explicit operator bool() const noexcept { return this->success; }
+		explicit operator bool() const noexcept { return Success(this->error); }
 	};
 
 	struct BankRecord
@@ -112,11 +110,14 @@ namespace
 
 	std::unordered_map<std::string, BankRecord> bankByBlz;
 
-	template<typename Result>
-	void SetSystemError( Result& result, BicDatabaseError error, DWORD code = GetLastError() )
+	template<typename Result, typename Error>
+	Result MakeSystemError( Error error, DWORD code = GetLastError() )
 	{
+		static_assert( std::is_enum_v<Error> );
+		Result result;
 		result.error = error;
 		result.errorDetail = code;
+		return result;
 	}
 
 	bool EnsureWritableDirectory( CString const& directory )
@@ -139,9 +140,7 @@ namespace
 												static_cast<DWORD>( executablePath.size() ) );
 			if( length == 0 )
 			{
-				OperationResult<CString> result;
-				SetSystemError( result, BicDatabaseError::executablePath );
-				return result;
+				return MakeSystemError<OperationResult<CString>>( BicDatabaseError::executablePath );
 			}
 			if( length < executablePath.size() - 1 )
 				break;
@@ -166,7 +165,7 @@ namespace
 		CString portableDirectory = executableDirectory.Left( separator ) + L"\\" + dataFolderName;
 		if( EnsureWritableDirectory( portableDirectory ) )
 		{
-			return {true, portableDirectory + L"\\" + databaseFileName};
+			return {.value=portableDirectory + L"\\" + databaseFileName, .error=BicDatabaseError::success};
 		}
 
 		wchar_t localAppData[MAX_PATH]{};
@@ -183,11 +182,9 @@ namespace
 		CString fallbackDirectory = CString( localAppData ) + L"\\" + localFolderName;
 		if( not EnsureWritableDirectory( fallbackDirectory ) )
 		{
-			OperationResult<CString> result;
-			SetSystemError( result, BicDatabaseError::noDatabaseStorage );
-			return result;
+			return MakeSystemError<OperationResult<CString>>( BicDatabaseError::noDatabaseStorage );
 		}
-		return {true, fallbackDirectory + L"\\" + databaseFileName};
+		return {.value=fallbackDirectory + L"\\" + databaseFileName, .error=BicDatabaseError::success};
 	}
 
 	bool IsAsciiDigit( char value )
@@ -309,9 +306,7 @@ namespace
 			result.error = BicDatabaseError::incompleteBundesbankData;
 			return result;
 		}
-		result.value = std::move( records );
-		result.success = true;
-		return result;
+		return {.value=std::move( records ), .error=BicDatabaseError::success};
 	}
 
 	OperationResult<std::string> HttpGet( std::wstring const& path )
@@ -321,17 +316,16 @@ namespace
 										 WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0 );
 		if( session == nullptr )
 		{
-			SetSystemError( result, BicDatabaseError::httpsSession );
-			return result;
+			return MakeSystemError<decltype(result)>( BicDatabaseError::httpsSession );
 		}
 		WinHttpSetTimeouts( session, 10000, 10000, 15000, 15000 );
 
 		HINTERNET connection = WinHttpConnect( session, bundesbankHost, INTERNET_DEFAULT_HTTPS_PORT, 0 );
 		if( connection == nullptr )
 		{
-			SetSystemError( result, BicDatabaseError::bundesbankConnection );
+			auto errorResult = MakeSystemError<decltype(result)>( BicDatabaseError::bundesbankConnection );
 			WinHttpCloseHandle( session );
-			return result;
+			return errorResult;
 		}
 
 		HINTERNET request = WinHttpOpenRequest( connection, L"GET", path.c_str(), nullptr,
@@ -339,17 +333,17 @@ namespace
 													WINHTTP_FLAG_SECURE );
 		if( request == nullptr )
 		{
-			SetSystemError( result, BicDatabaseError::httpsRequest );
+			auto errorResult = MakeSystemError<decltype(result)>( BicDatabaseError::httpsRequest );
 			WinHttpCloseHandle( connection );
 			WinHttpCloseHandle( session );
-			return result;
+			return errorResult;
 		}
 
 		if( not WinHttpSendRequest( request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
 								   WINHTTP_NO_REQUEST_DATA, 0, 0, 0 ) ||
 			not WinHttpReceiveResponse( request, nullptr ) )
 		{
-			SetSystemError( result, BicDatabaseError::bundesbankRequest );
+			result = MakeSystemError<decltype(result)>( BicDatabaseError::bundesbankRequest );
 		}
 		else
 		{
@@ -359,7 +353,7 @@ namespace
 											 WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
 											 WINHTTP_NO_HEADER_INDEX ) )
 			{
-				SetSystemError( result, BicDatabaseError::queryHttpStatus );
+				result = MakeSystemError<decltype(result)>( BicDatabaseError::queryHttpStatus );
 			}
 			else if( status != HTTP_STATUS_OK )
 			{
@@ -373,12 +367,12 @@ namespace
 					DWORD available = 0;
 					if( not WinHttpQueryDataAvailable( request, &available ) )
 					{
-						SetSystemError( result, BicDatabaseError::readResponse );
+						result = MakeSystemError<decltype(result)>( BicDatabaseError::readResponse );
 						break;
 					}
 					if( available == 0 )
 					{
-						result.success = true;
+						result.error = BicDatabaseError::success;
 						break;
 					}
 					if( result.value.size() + available > maxDownloadSize )
@@ -392,8 +386,7 @@ namespace
 					if( not WinHttpReadData( request, result.value.data() + offset, available, &bytesRead ) ||
 						bytesRead != available )
 					{
-						SetSystemError( result, BicDatabaseError::incompleteResponse );
-						result.value.clear();
+						result = MakeSystemError<decltype(result)>( BicDatabaseError::incompleteResponse );
 						break;
 					}
 				}
@@ -403,7 +396,7 @@ namespace
 		WinHttpCloseHandle( request );
 		WinHttpCloseHandle( connection );
 		WinHttpCloseHandle( session );
-		if( not result.success )
+		if( not result )
 			result.value.clear();
 		return result;
 	}
@@ -447,8 +440,7 @@ namespace
 		result.value.resize( required );
 		MultiByteToWideChar( CP_UTF8, MB_ERR_INVALID_CHARS, url.data(), static_cast<int>( url.size() ),
 							 result.value.data(), required );
-		result.success = true;
-		return result;
+		return {.value=std::move( result.value ), .error=BicDatabaseError::success};
 	}
 
 	std::string EscapeCsvField( std::string_view value )
@@ -475,8 +467,7 @@ namespace
 		wchar_t temporary[MAX_PATH]{};
 		if( GetTempFileNameW( directory, L"bic", 0, temporary ) == 0 )
 		{
-			SetSystemError( result, BicDatabaseError::createTemporaryFile );
-			return result;
+			return MakeSystemError<StatusResult>( BicDatabaseError::createTemporaryFile );
 		}
 
 		HANDLE file = CreateFileW( temporary, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
@@ -485,8 +476,7 @@ namespace
 		{
 			DWORD code = GetLastError();
 			DeleteFileW( temporary );
-			SetSystemError( result, BicDatabaseError::openTemporaryFile, code );
-			return result;
+			return MakeSystemError<StatusResult>( BicDatabaseError::openTemporaryFile, code );
 		}
 
 		std::string content = "# Deutsche Bundesbank BLZ/BIC/Bankname, ohne Gewaehr\r\nBLZ;BIC;Bankname\r\n";
@@ -504,19 +494,16 @@ namespace
 		if( not writeResult || bytesWritten != content.size() || not flushResult )
 		{
 			DeleteFileW( temporary );
-			SetSystemError( result, BicDatabaseError::writeDatabase,
-							writeError == ERROR_SUCCESS ? ERROR_WRITE_FAULT : writeError );
-			return result;
+			return MakeSystemError<StatusResult>( BicDatabaseError::writeDatabase,
+												writeError == ERROR_SUCCESS ? ERROR_WRITE_FAULT : writeError );
 		}
 		if( not MoveFileExW( temporary, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH ) )
 		{
 			DWORD code = GetLastError();
 			DeleteFileW( temporary );
-			SetSystemError( result, BicDatabaseError::updateDatabase, code );
-			return result;
+			return MakeSystemError<StatusResult>( BicDatabaseError::updateDatabase, code );
 		}
-		result.success = true;
-		return result;
+		return {.error=BicDatabaseError::success};
 	}
 
 	OperationResult<std::unordered_map<std::string, BankRecord>> LoadLocalDatabase( CString const& path )
@@ -529,11 +516,10 @@ namespace
 			DWORD code = GetLastError();
 			if( code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND )
 			{
-				result.success = true;
+				result.error = BicDatabaseError::success;
 				return result;
 			}
-			SetSystemError( result, BicDatabaseError::openDatabase, code );
-			return result;
+			return MakeSystemError<decltype(result)>( BicDatabaseError::openDatabase, code );
 		}
 
 		LARGE_INTEGER size{};
@@ -551,9 +537,8 @@ namespace
 		CloseHandle( file );
 		if( not readResult || bytesRead != content.size() )
 		{
-			SetSystemError( result, BicDatabaseError::readDatabase,
-							readError == ERROR_SUCCESS ? ERROR_HANDLE_EOF : readError );
-			return result;
+			return MakeSystemError<decltype(result)>( BicDatabaseError::readDatabase,
+												readError == ERROR_SUCCESS ? ERROR_HANDLE_EOF : readError );
 		}
 
 		std::unordered_map<std::string, BankRecord> records;
@@ -588,9 +573,7 @@ namespace
 			result.error = BicDatabaseError::incompleteDatabase;
 			return result;
 		}
-		result.value = std::move( records );
-		result.success = true;
-		return result;
+		return {.value=std::move( records ), .error=BicDatabaseError::success};
 	}
 }
 

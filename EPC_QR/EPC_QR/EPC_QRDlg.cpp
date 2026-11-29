@@ -2,6 +2,7 @@
 #include "framework.h"
 #include "EPC_QR.h"
 #include "EPC_QRDlg.h"
+#include "Resource.h"
 #include "afxdialogex.h"
 
 #include "EPCString.h"
@@ -172,6 +173,7 @@ BOOL EPC_QRDlg::OnInitDialog()
 
 	this->toolTip.Create( this );
 	this->toolTip.SetMaxTipWidth( 400 ); // Aktiviert mehrzeilige Tooltips (max. 300 Pixel breit)
+	this->toolTip.AddTool( this->GetDlgItem( IDC_ORCODE ), LoadResourceString( IDS_TOOLTIP_DRAG_QR ) );
 	this->toolTip.AddTool( this->GetDlgItem( IDC_BTN_TOCLIPBOARD ), LoadResourceString(IDS_TOOLTIP_COPY_QR) );
 	this->toolTip.AddTool( this->GetDlgItem( IDC_BTN_UPDATE_BIC_DATABASE ), LoadResourceString(IDS_TOOLTIP_UPDATE_BIC_DATABASE) );
 	this->toolTip.AddTool( this->GetDlgItem( IDC_EDIT_IBAN ), LoadResourceString(IDS_TOOLTIP_IBAN_BANKNAME) );
@@ -338,9 +340,9 @@ void EPC_QRDlg::GenerateQr(EPCString const & epc)
 
     this->qrCodeCtrl.Clear();
 
-	if( not Success(epc.code) )
+	if( not Success(epc.error) )
 	{
-		UINT resourceId = GetResourceId( epc.code );
+		UINT resourceId = GetResourceId( epc.error );
 		this->MessageBox( LoadResourceString(resourceId), _T("Fehler"), MB_ICONWARNING );
 	}
 }

@@ -30,14 +30,14 @@ UINT GetResourceId( EPCString_Error value );
 struct EPCString
 {
 	CString			value;
-	EPCString_Error	code{EPCString_Error::notinitialized};
+	EPCString_Error	error{EPCString_Error::notinitialized};
 
 	EPCString() = default;
-	EPCString( CString value ) : value{value}, code{EPCString_Error::success} {}
-	EPCString( EPCString_Error code ) : code{code} {}
+	EPCString( CString value ) : value{value}, error{EPCString_Error::success} {}
+	EPCString( EPCString_Error error ) : error{error} {}
 
-	explicit operator bool() const noexcept { return Success(this->code); }
-	operator TCHAR const *() const noexcept { return Success(this->code) ? value : nullptr; }
+	explicit operator bool() const noexcept { return Success(this->error); }
+	operator TCHAR const *() const noexcept { return Success(this->error) ? value : nullptr; }
 };
 EPCString GenerateEPCString(
     CString				name,
