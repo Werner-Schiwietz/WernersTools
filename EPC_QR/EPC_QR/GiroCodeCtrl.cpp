@@ -8,6 +8,50 @@
 #include <afxole.h>
 #include <cstdlib>
 
+namespace
+{
+HGLOBAL CreateDibFromBitmap( HBITMAP bitmap )
+{
+    BITMAP source{};
+    if( ::GetObject( bitmap, sizeof( source ), &source ) != sizeof( source ) || source.bmWidth <= 0 || source.bmHeight <= 0 )
+        return nullptr;
+
+    size_t rowStride = ( static_cast<size_t>( source.bmWidth ) * 3 + 3 ) & ~static_cast<size_t>( 3 );
+    size_t imageBytes = rowStride * static_cast<size_t>( source.bmHeight );
+    HGLOBAL dib = ::GlobalAlloc( GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof( BITMAPINFOHEADER ) + imageBytes );
+    if( dib == nullptr )
+        return nullptr;
+
+    BITMAPINFO* info = static_cast<BITMAPINFO*>( ::GlobalLock( dib ) );
+    if( info == nullptr )
+    {
+        ::GlobalFree( dib );
+        return nullptr;
+    }
+
+    info->bmiHeader.biSize = sizeof( BITMAPINFOHEADER );
+    info->bmiHeader.biWidth = source.bmWidth;
+    info->bmiHeader.biHeight = source.bmHeight;
+    info->bmiHeader.biPlanes = 1;
+    info->bmiHeader.biBitCount = 24;
+    info->bmiHeader.biCompression = BI_RGB;
+    info->bmiHeader.biSizeImage = static_cast<DWORD>( imageBytes );
+
+    CClientDC screenDC( nullptr );
+    int copiedLines = ::GetDIBits( screenDC.GetSafeHdc(), bitmap, 0, static_cast<UINT>( source.bmHeight ),
+        reinterpret_cast<BYTE*>( info ) + sizeof( BITMAPINFOHEADER ), info, DIB_RGB_COLORS );
+    ::GlobalUnlock( dib );
+
+    if( copiedLines != source.bmHeight )
+    {
+        ::GlobalFree( dib );
+        return nullptr;
+    }
+
+    return dib;
+}
+}
+
 //using qrcodegen::QrCode;
 
 BEGIN_MESSAGE_MAP( GiroCodeCtrl, CStatic )
@@ -58,6 +102,18 @@ void GiroCodeCtrl::OnMouseMove( UINT flags, CPoint point )
                 medium.tymed = TYMED_GDI;
                 medium.hBitmap = bitmap;
                 dataSource.CacheData( CF_BITMAP, &medium, &format );
+
+                HGLOBAL dib = CreateDibFromBitmap( bitmap );
+                if( dib != nullptr )
+                {
+                    FORMATETC dibFormat{ CF_DIB, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
+                    dataSource.CacheGlobalData( CF_DIB, dib, &dibFormat );
+                }
+                else
+                {
+                    TRACE( "Could not create CF_DIB data for QR drag-and-drop.\n" );
+                }
+
                 dataSource.DoDragDrop( DROPEFFECT_COPY );
             }
             else
