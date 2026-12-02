@@ -13,17 +13,22 @@ GlobalAllocGuard::~GlobalAllocGuard()
 }
 
 GlobalAllocGuard::GlobalAllocGuard(GlobalAllocGuard&& other) noexcept
-	: memory(std::exchange(other.memory, nullptr))
-{}
+{
+	swap( other );
+}
 
 GlobalAllocGuard& GlobalAllocGuard::operator=(GlobalAllocGuard&& other) noexcept
 {
 	if( this != &other)
 	{
-		free();
-		this->memory = std::exchange(other.memory, nullptr);
+		GlobalAllocGuard{std::move(other)}.swap(*this);
 	}
 	return *this;
+}
+
+void GlobalAllocGuard::swap(GlobalAllocGuard & other) noexcept
+{
+	std::swap(this->memory,other.memory);
 }
 
 
@@ -34,8 +39,8 @@ HGLOBAL GlobalAllocGuard::release() noexcept
 
 void	GlobalAllocGuard::free() noexcept
 {
-	if( this->memory )
-		::GlobalFree( release() );
+	if( auto handle = release() )
+		::GlobalFree( handle );
 }
 
 GlobalLockGuard::GlobalLockGuard(HGLOBAL memory) noexcept
@@ -49,21 +54,21 @@ GlobalLockGuard::~GlobalLockGuard()
 }
 
 GlobalLockGuard::GlobalLockGuard(GlobalLockGuard&& other) noexcept
-	: memory(std::exchange(other.memory, nullptr))
-	, lockedMemory(std::exchange(other.lockedMemory, nullptr))
 {
+	swap( other );
 }
 
 GlobalLockGuard& GlobalLockGuard::operator=(GlobalLockGuard&& other) noexcept
 {
-	if( this != &other )
-	{
-		unlock();
-
-		this->memory = std::exchange(other.memory, nullptr);
-		this->lockedMemory = std::exchange(other.lockedMemory, nullptr);
-	}
+	if( this != &other )//so dämlich kann doch niemand sein, dass er sich selbst zuweist, oder?
+		GlobalLockGuard{std::move(other)}.swap(*this);
 	return *this;
+}
+
+void GlobalLockGuard::swap(GlobalLockGuard & other)
+{
+	std::swap(this->memory,other.memory);
+	std::swap(this->lockedMemory,other.lockedMemory);
 }
 
 void GlobalLockGuard::unlock()
