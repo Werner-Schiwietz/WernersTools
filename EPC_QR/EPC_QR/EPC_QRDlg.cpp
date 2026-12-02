@@ -9,6 +9,7 @@
 #include "EPCAmount.h"
 #include "AccountInfoStore.h"
 #include "BicDatabase.h"
+#include "SortableListDialog.h"
 
 #include <algorithm>
 #include <afxtaskdialog.h> // Oben in der .cpp (oder in pch.h) einbinden
@@ -19,6 +20,9 @@
 
 namespace
 {
+	constexpr UINT_PTR qrUpdateTimerId = 0x5143;
+	constexpr UINT qrUpdateDelayMs = 250;
+
 	CString LoadResourceString(UINT nID)
 	{
 		CString str;
@@ -64,11 +68,6 @@ namespace
 			return formattedMessage;
 		}
 		return detail == 0 ? message : FormatSystemErrorMessage( message, detail );
-	}
-
-	CString AccountLabel( AccountInfo const& account )
-	{
-		return account.name + _T(" | ") + account.iban;
 	}
 
 	CString NormalizeIban( CString iban )
@@ -117,9 +116,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 
-EPC_QRDlg::EPC_QRDlg( CWnd* parent ) : CDialogEx( IDD_EPC_QR_DIALOG, parent )
+EPC_QRDlg::EPC_QRDlg( CWnd* parent )
+    : CDialogEx( IDD_EPC_QR_DIALOG, parent ), recentAccountsPicker( LoadResourceString( IDS_RECENT_ACCOUNTS_TITLE ), this )
 {
     this->icon = AfxGetApp()->LoadIcon( IDR_MAINFRAME );
+    this->recentAccountsPicker.AddColumn( LoadResourceString( IDS_RECENT_ACCOUNT_NAME ), 200 );
+    this->recentAccountsPicker.AddColumn( LoadResourceString( IDS_RECENT_ACCOUNT_IBAN ), 270 );
+    this->recentAccountsPicker.AddColumn( LoadResourceString( IDS_RECENT_ACCOUNT_BIC ), 90 );
+    this->recentAccountsPicker.AddColumn( LoadResourceString( IDS_RECENT_ACCOUNT_AMOUNT ), 65 );
+    this->recentAccountsPicker.AddColumn( LoadResourceString( IDS_RECENT_ACCOUNT_PURPOSE ), 125 );
 }
 
 void EPC_QRDlg::DoDataExchange( CDataExchange* pDX )
@@ -129,7 +134,7 @@ void EPC_QRDlg::DoDataExchange( CDataExchange* pDX )
 	DDX_Control( pDX, IDC_EDIT_IBAN, this->ibanEdit );
 	DDX_Control( pDX, IDC_EDIT_BIC, this->bicEdit );
 	DDX_Control( pDX, IDC_EDIT_AMOUNT, this->amountEdit );
-	DDX_Control( pDX, IDC_COMBO_RECENT_ACCOUNTS, this->recentAccountsCtrl );
+	DDX_Control( pDX, IDC_BTN_RECENT_ACCOUNTS, this->recentAccountsButton );
 }
 
 BEGIN_MESSAGE_MAP( EPC_QRDlg, CDialogEx )
@@ -140,7 +145,8 @@ BEGIN_MESSAGE_MAP( EPC_QRDlg, CDialogEx )
 	ON_WM_CONTEXTMENU()
     ON_BN_CLICKED( IDC_BTN_TOCLIPBOARD, &OnToClipboard )
     ON_BN_CLICKED( IDC_BTN_UPDATE_BIC_DATABASE, &OnUpdateBicDatabase )
-    ON_CBN_SELCHANGE( IDC_COMBO_RECENT_ACCOUNTS, &OnRecentAccountChanged )
+    ON_BN_CLICKED( IDC_BTN_RECENT_ACCOUNTS, &OnManageRecentAccounts )
+    ON_WM_TIMER()
     ON_EN_CHANGE(IDC_EDIT_NAME,      &OnInputChanged)
     ON_EN_CHANGE(IDC_EDIT_IBAN,      &OnIbanChanged)
     ON_EN_CHANGE(IDC_EDIT_BIC,       &OnInputChanged)
@@ -188,8 +194,7 @@ BOOL EPC_QRDlg::OnInitDialog()
 		this->recentAccounts = std::move( accountLoadResult.accounts );
 		if( this->recentAccounts.empty() )
 		{
-			this->recentAccountsCtrl.AddString( _T("Keine gespeicherten Konten") );
-			this->recentAccountsCtrl.EnableWindow( FALSE );
+			this->GetDlgItem( IDC_BTN_RECENT_ACCOUNTS )->EnableWindow( FALSE );
 			this->initialAccountInfo.name = _T( "Max Mustermann" );
 			this->initialAccountInfo.iban = _T( "DE89370400440532013000" );
 			this->initialAccountInfo.bic = _T( "COBADEFFXXX" );
@@ -198,9 +203,6 @@ BOOL EPC_QRDlg::OnInitDialog()
 		}
 		else
 		{
-			for( auto const& account : this->recentAccounts )
-				this->recentAccountsCtrl.AddString( AccountLabel( account ) );
-			this->recentAccountsCtrl.SetCurSel( 0 );
 			this->initialAccountInfo = this->recentAccounts.front();
 		}
 
@@ -209,10 +211,11 @@ BOOL EPC_QRDlg::OnInitDialog()
 		this->SetDlgItemText( IDC_EDIT_BIC, this->initialAccountInfo.bic );
 		this->SetDlgItemText( IDC_EDIT_AMOUNT, this->initialAccountInfo.amount );
 		this->SetDlgItemText( IDC_EDIT_PURPOSE, this->initialAccountInfo.purpose );
+		this->UpdateRecentAccountsCombo();
 	}
 	else
 	{
-		this->recentAccountsCtrl.EnableWindow( FALSE );
+		this->GetDlgItem( IDC_BTN_RECENT_ACCOUNTS )->EnableWindow( FALSE );
 		this->MessageBox( AccountInfoErrorMessage( accountLoadResult.error, accountLoadResult.errorDetail ),
 					  _T("Kontodaten"), MB_ICONWARNING );
 	}
@@ -384,32 +387,111 @@ void EPC_QRDlg::SaveAccountInfoIfChanged()
         if( existing != this->recentAccounts.end() )
             this->recentAccounts.erase( existing );
         this->recentAccounts.insert( this->recentAccounts.begin(), currentAccountInfo );
-        if( this->recentAccounts.size() > AccountInfoStore::MaxRecentAccounts )
-            this->recentAccounts.resize( AccountInfoStore::MaxRecentAccounts );
 
         auto saveResult = AccountInfoStore::Save( this->recentAccounts );
         if( not saveResult )
             this->MessageBox( AccountInfoErrorMessage( saveResult.error, saveResult.errorDetail ),
-                          _T("Kontodaten konnten nicht gespeichert werden"), MB_ICONWARNING );
+                          LoadResourceString( IDS_ACCOUNT_SAVE_FAILED_TITLE ), MB_ICONWARNING );
     }
 }
 
-void EPC_QRDlg::OnRecentAccountChanged()
+void EPC_QRDlg::OnManageRecentAccounts()
 {
-    int selection = this->recentAccountsCtrl.GetCurSel();
-    if( selection < 0 || static_cast<std::size_t>( selection ) >= this->recentAccounts.size() )
+    if( this->recentAccounts.empty() )
         return;
 
-    AccountInfo const& account = this->recentAccounts[selection];
-    this->SetDlgItemText( IDC_EDIT_NAME, account.name );
-    this->SetDlgItemText( IDC_EDIT_IBAN, account.iban );
-    this->SetDlgItemText( IDC_EDIT_BIC, account.bic );
-    this->SetDlgItemText( IDC_EDIT_AMOUNT, account.amount );
-    this->SetDlgItemText( IDC_EDIT_PURPOSE, account.purpose );
-    this->autoFilledBic.Empty();
-    this->UpdateQrCode();
-    this->amountEdit.SetFocus();
-    this->amountEdit.SetSel( 0, -1 );
+    this->recentAccountsPicker.ResetRows();
+    for( std::size_t index = 0; index < this->recentAccounts.size(); ++index )
+    {
+        AccountInfo const& account = this->recentAccounts[index];
+        this->recentAccountsPicker.AddRow( index,
+            { account.name, account.iban, account.bic, account.amount, account.purpose } );
+    }
+    this->recentAccountsPicker.SetInitialSelectedKey( this->selectedRecentAccountIndex.value_or( 0 ) );
+    if( not this->recentAccountsPicker.ShowDropdown( &this->recentAccountsButton,
+        [this]( std::optional<std::size_t> selectedKey, std::vector<std::size_t> const& deletedKeys )
+        {
+            this->ApplyRecentAccountChanges( selectedKey, deletedKeys );
+        } ) )
+        this->MessageBox( LoadResourceString( IDS_ACCOUNT_PICKER_OPEN_FAILED ), LoadResourceString( IDS_ACCOUNT_DIALOG_TITLE ), MB_ICONWARNING );
+}
+
+void EPC_QRDlg::UpdateRecentAccountsCombo( AccountInfo const* selectedAccount )
+{
+    this->selectedRecentAccountIndex.reset();
+    if( selectedAccount != nullptr )
+    {
+        auto selected = std::find( this->recentAccounts.begin(), this->recentAccounts.end(), *selectedAccount );
+        if( selected != this->recentAccounts.end() )
+            this->selectedRecentAccountIndex = static_cast<std::size_t>( std::distance( this->recentAccounts.begin(), selected ) );
+    }
+    if( not this->selectedRecentAccountIndex && not this->recentAccounts.empty() )
+        this->selectedRecentAccountIndex = 0;
+
+    this->recentAccountsButton.SetWindowText( LoadResourceString( IDS_RECENT_ACCOUNT_SELECT_BUTTON ) );
+    this->recentAccountsButton.EnableWindow( not this->recentAccounts.empty() );
+}
+
+void EPC_QRDlg::ApplyRecentAccountChanges( std::optional<std::size_t> selectedKey,
+    std::vector<std::size_t> const& deletedKeys )
+{
+    std::optional<AccountInfo> selectedAccount;
+    if( selectedKey && *selectedKey < this->recentAccounts.size() )
+        selectedAccount = this->recentAccounts[*selectedKey];
+    if( not deletedKeys.empty() )
+    {
+        std::vector<AccountInfo> remainingAccounts;
+        remainingAccounts.reserve( this->recentAccounts.size() - deletedKeys.size() );
+        CString initialIban = NormalizeIban( this->initialAccountInfo.iban );
+        bool activeAccountDeleted = false;
+        for( std::size_t index = 0; index < this->recentAccounts.size(); ++index )
+        {
+            AccountInfo const& account = this->recentAccounts[index];
+            if( std::find( deletedKeys.begin(), deletedKeys.end(), index ) == deletedKeys.end() )
+            {
+                remainingAccounts.push_back( account );
+                continue;
+            }
+
+            CString accountIban = NormalizeIban( account.iban );
+            activeAccountDeleted = activeAccountDeleted ||
+                ( not initialIban.IsEmpty() && accountIban == initialIban ) ||
+                ( initialIban.IsEmpty() && accountIban.IsEmpty() &&
+                  account.name == this->initialAccountInfo.name && account.bic == this->initialAccountInfo.bic );
+        }
+
+        auto saveResult = AccountInfoStore::Save( remainingAccounts );
+        if( not saveResult )
+            this->MessageBox( AccountInfoErrorMessage( saveResult.error, saveResult.errorDetail ),
+                          LoadResourceString( IDS_ACCOUNT_SAVE_FAILED_TITLE ), MB_ICONWARNING );
+        else
+        {
+            this->recentAccounts = std::move( remainingAccounts );
+            this->UpdateRecentAccountsCombo( selectedAccount ? &*selectedAccount : nullptr );
+            if( activeAccountDeleted )
+            {
+                this->GetDlgItemText( IDC_EDIT_NAME, this->initialAccountInfo.name );
+                this->GetDlgItemText( IDC_EDIT_IBAN, this->initialAccountInfo.iban );
+                this->GetDlgItemText( IDC_EDIT_BIC, this->initialAccountInfo.bic );
+                this->GetDlgItemText( IDC_EDIT_AMOUNT, this->initialAccountInfo.amount );
+                this->GetDlgItemText( IDC_EDIT_PURPOSE, this->initialAccountInfo.purpose );
+            }
+        }
+    }
+
+    if( selectedAccount )
+    {
+        this->SetDlgItemText( IDC_EDIT_NAME, selectedAccount->name );
+        this->SetDlgItemText( IDC_EDIT_IBAN, selectedAccount->iban );
+        this->SetDlgItemText( IDC_EDIT_BIC, selectedAccount->bic );
+        this->SetDlgItemText( IDC_EDIT_AMOUNT, selectedAccount->amount );
+        this->SetDlgItemText( IDC_EDIT_PURPOSE, selectedAccount->purpose );
+        this->UpdateRecentAccountsCombo( &*selectedAccount );
+        this->autoFilledBic.Empty();
+        this->UpdateQrCode();
+        this->amountEdit.SetFocus();
+        this->amountEdit.SetSel( 0, -1 );
+    }
 }
 
 void EPC_QRDlg::OnUpdateBicDatabase()
@@ -460,16 +542,35 @@ void EPC_QRDlg::OnIbanChanged()
             this->SetDlgItemText( IDC_EDIT_BIC, _T( "" ) );
         this->autoFilledBic.Empty();
     }
-    this->UpdateQrCode();
+    this->ScheduleQrCodeUpdate();
 }
 
 void EPC_QRDlg::OnInputChanged()
 {
-    UpdateQrCode();
+    this->ScheduleQrCodeUpdate();
+}
+
+void EPC_QRDlg::ScheduleQrCodeUpdate()
+{
+    this->KillTimer( qrUpdateTimerId );
+    if( this->SetTimer( qrUpdateTimerId, qrUpdateDelayMs, nullptr ) == 0 )
+        this->UpdateQrCode();
+}
+
+void EPC_QRDlg::OnTimer( UINT_PTR timerId )
+{
+    if( timerId == qrUpdateTimerId )
+    {
+        this->KillTimer( qrUpdateTimerId );
+        this->UpdateQrCode();
+        return;
+    }
+    CDialogEx::OnTimer( timerId );
 }
 
 void EPC_QRDlg::UpdateQrCode()
 {
+    this->KillTimer( qrUpdateTimerId );
     CString name, iban, bic, amountText, reference, purpose;
     this->GetDlgItemText( IDC_EDIT_NAME,    name );
     this->GetDlgItemText( IDC_EDIT_IBAN,    iban );

@@ -17,7 +17,6 @@ UINT GetResourceId( AccountInfoError value )
 		case AccountInfoError::readFile: return IDS_ACCOUNT_ERROR_READ_FILE;
 		case AccountInfoError::decryptData: return IDS_ACCOUNT_ERROR_DECRYPT_DATA;
 		case AccountInfoError::invalidDataFormat: return IDS_ACCOUNT_ERROR_INVALID_DATA;
-		case AccountInfoError::tooManyAccounts: return IDS_ACCOUNT_ERROR_TOO_MANY;
 		case AccountInfoError::dataTooLong: return IDS_ACCOUNT_ERROR_DATA_TOO_LONG;
 		case AccountInfoError::encryptData: return IDS_ACCOUNT_ERROR_ENCRYPT_DATA;
 		case AccountInfoError::createTemporaryFile: return IDS_ACCOUNT_ERROR_CREATE_TEMP;
@@ -34,6 +33,7 @@ UINT GetResourceId( AccountInfoError value )
 #include <shlobj.h>
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <type_traits>
 #include <vector>
 
@@ -290,9 +290,13 @@ namespace
 			return result;
 
 		auto countResult = ReadValue<DWORD>( current, end );
-		if( not countResult || countResult.value > AccountInfoStore::MaxRecentAccounts )
+		constexpr std::size_t minimumAccountSize = 5 * sizeof( DWORD );
+		if( not countResult )
 			return result;
 		current = countResult.next;
+		if( countResult.value > static_cast<std::size_t>( end - current ) / minimumAccountSize )
+			return result;
+		accounts.reserve( countResult.value );
 		for( DWORD i = 0; i < countResult.value; ++i )
 		{
 			auto account = ReadAccountInfo( current, end );
@@ -371,11 +375,12 @@ namespace
 AccountInfoSaveResult AccountInfoStore::Save( std::vector<AccountInfo> const& accounts )
 {
 	AccountInfoSaveResult result;
-	if( accounts.size() > MaxRecentAccounts )
+	if( accounts.size() > ( std::numeric_limits<DWORD>::max )() )
 	{
-		result.error = AccountInfoError::tooManyAccounts;
+		result.error = AccountInfoError::dataTooLong;
 		return result;
 	}
+	std::size_t serializedSize = 2 * sizeof( DWORD );
 	for( auto const& account : accounts )
 	{
 		if( account.name.GetLength() > 4096 || account.iban.GetLength() > 4096 ||
@@ -385,6 +390,15 @@ AccountInfoSaveResult AccountInfoStore::Save( std::vector<AccountInfo> const& ac
 			result.error = AccountInfoError::dataTooLong;
 			return result;
 		}
+		std::size_t accountSize = 5 * sizeof( DWORD ) +
+			static_cast<std::size_t>( account.name.GetLength() + account.iban.GetLength() + account.bic.GetLength() +
+				account.amount.GetLength() + account.purpose.GetLength() ) * sizeof( wchar_t );
+		if( accountSize > maxFileSize - serializedSize )
+		{
+			result.error = AccountInfoError::dataTooLong;
+			return result;
+		}
+		serializedSize += accountSize;
 	}
 
 	auto storagePath = GetStoragePath();
@@ -418,6 +432,13 @@ AccountInfoSaveResult AccountInfoStore::Save( std::vector<AccountInfo> const& ac
 		return MakeSystemError<AccountInfoSaveResult>( AccountInfoError::encryptData, code );
 	}
 	SecureZeroMemory( plain.data(), plain.size() );
+	if( output.cbData > maxFileSize )
+	{
+		SecureZeroMemory( output.pbData, output.cbData );
+		LocalFree( output.pbData );
+		result.error = AccountInfoError::dataTooLong;
+		return result;
+	}
 
 	wchar_t temporary[MAX_PATH]{};
 	CString directory = path.Left( path.ReverseFind( L'\\' ) );

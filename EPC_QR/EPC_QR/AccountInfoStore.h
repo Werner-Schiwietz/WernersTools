@@ -15,7 +15,6 @@ enum class AccountInfoError
 	readFile,
 	decryptData,
 	invalidDataFormat,
-	tooManyAccounts,
 	dataTooLong,
 	encryptData,
 	createTemporaryFile,
@@ -59,8 +58,6 @@ struct AccountInfoSaveResult
 class AccountInfoStore
 {
 public:
-	static constexpr std::size_t MaxRecentAccounts = 5;
-
 	static AccountInfoLoadResult Load();
 	static AccountInfoSaveResult Save( std::vector<AccountInfo> const& accounts );
 };

@@ -6,6 +6,9 @@
 #include "AmountEdit.h"
 
 #include "UppercaseEdit.h"
+#include "SortableListDialog.h"
+
+#include <optional>
 
 class EPC_QRDlg : public CDialogEx
 {
@@ -31,14 +34,19 @@ protected:
 	afx_msg void OnToClipboard();
 	afx_msg void OnUpdateBicDatabase();
 	afx_msg void OnIbanChanged();
-	afx_msg void OnRecentAccountChanged();
+	afx_msg void OnManageRecentAccounts();
 	afx_msg void OnInputChanged();
+	afx_msg void OnTimer( UINT_PTR timerId );
 	afx_msg void OnContextMenu( CWnd* wnd, CPoint point );
     DECLARE_MESSAGE_MAP()
 
 private:
+	void								ScheduleQrCodeUpdate();
 	void								UpdateQrCode();
 	void                                SaveAccountInfoIfChanged();
+	void                                UpdateRecentAccountsCombo( AccountInfo const* selectedAccount = nullptr );
+	void                                ApplyRecentAccountChanges( std::optional<std::size_t> selectedKey,
+															  std::vector<std::size_t> const& deletedKeys );
 	void								GenerateQr(EPCString const & EPCString);
 	EPCString							GenerateEPCString();
 
@@ -52,9 +60,11 @@ private:
 private:
 	CString			lastEpcPayload;
 	CToolTipCtrl	toolTip;
-	CComboBox       recentAccountsCtrl;
+	CButton         recentAccountsButton;
+	std::optional<std::size_t> selectedRecentAccountIndex;
 	std::vector<AccountInfo> recentAccounts;
 	AccountInfo     initialAccountInfo;
 	CString         autoFilledBic;
+	SortableListDialog recentAccountsPicker;
 
 };

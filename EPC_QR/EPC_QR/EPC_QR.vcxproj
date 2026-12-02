@@ -95,6 +95,7 @@
       <EnableSegmentHeap>true</EnableSegmentHeap>
     </Manifest>
     <ClCompile>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <PrecompiledHeader>Use</PrecompiledHeader>
       <WarningLevel>Level4</WarningLevel>
       <SDLCheck>true</SDLCheck>
@@ -123,6 +124,7 @@
       <EnableSegmentHeap>true</EnableSegmentHeap>
     </Manifest>
     <ClCompile>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <PrecompiledHeader>Use</PrecompiledHeader>
       <WarningLevel>Level4</WarningLevel>
       <FunctionLevelLinking>true</FunctionLevelLinking>
@@ -155,6 +157,7 @@
       <EnableSegmentHeap>true</EnableSegmentHeap>
     </Manifest>
     <ClCompile>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <PrecompiledHeader>Use</PrecompiledHeader>
       <WarningLevel>Level4</WarningLevel>
       <SDLCheck>true</SDLCheck>
@@ -182,6 +185,7 @@
       <EnableSegmentHeap>true</EnableSegmentHeap>
     </Manifest>
     <ClCompile>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <PrecompiledHeader>Use</PrecompiledHeader>
       <WarningLevel>Level3</WarningLevel>
       <FunctionLevelLinking>true</FunctionLevelLinking>
@@ -216,6 +220,7 @@
     <ClInclude Include="EPCString.h" />
     <ClInclude Include="EPC_QR.h" />
     <ClInclude Include="EPC_QRDlg.h" />
+    <ClInclude Include="SortableListDialog.h" />
     <ClInclude Include="framework.h" />
     <ClInclude Include="GlobalAllocGuard.h" />
     <ClInclude Include="GiroCodeCtrl.h" />
@@ -245,6 +250,7 @@
     </ClCompile>
     <ClCompile Include="EPCString.cpp" />
     <ClCompile Include="qrcodegen.cpp" />
+    <ClCompile Include="SortableListDialog.cpp" />
     <ClCompile Include="UppercaseEdit.cpp" />
   </ItemGroup>
   <ItemGroup>
