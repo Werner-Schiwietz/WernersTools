@@ -75,9 +75,8 @@ namespace
 	std::int64_t getEuroInCent( CString rawText )
 	{
 		std::wstring_view text{ rawText.GetString() };
-		skipSpaces( text );
 
-        #pragma region "lokale Trennzeichen abfragen und auf Gültigkeit prüfen"
+		#pragma region "lokale Trennzeichen abfragen und auf Gültigkeit prüfen"
         std::array<wchar_t, 4> decSep{L',', L'\0'};
         std::array<wchar_t, 4> thouSep{L'.', L'\0'};
         GetLocaleInfoEx( LOCALE_NAME_USER_DEFAULT, LOCALE_SDECIMAL, decSep.data(), static_cast<int>(decSep.size()) );
@@ -95,11 +94,20 @@ namespace
             }
             return true;
         };
-        if( not isValidSeparator( decSep.data() ) )
-            decSep = {L',', L'\0'};
-        if( not isValidSeparator( thouSep.data() ) || wcscmp( decSep.data(), thouSep.data() ) == 0 )
-            thouSep = {L'.', L'\0'};
-        #pragma endregion
+		if( not isValidSeparator( decSep.data() ) )
+			decSep = {L',', L'\0'};
+		if( not isValidSeparator( thouSep.data() ) || wcscmp( decSep.data(), thouSep.data() ) == 0 )
+			thouSep = wcscmp( decSep.data(), L"." ) == 0 ? std::array<wchar_t, 4>{L',', L'\0'}
+														   : std::array<wchar_t, 4>{L'.', L'\0'};
+		#pragma endregion
+
+		auto startsWith = [&text]( wchar_t const* separator )
+		{
+			auto separatorLength = wcslen( separator );
+			return text.size() >= separatorLength && text.substr( 0, separatorLength ) == separator;
+		};
+		if( not startsWith( decSep.data() ) && not startsWith( thouSep.data() ) )
+			skipSpaces( text );
 
 		std::int64_t euros = 0;
 		std::int64_t cents = 0;

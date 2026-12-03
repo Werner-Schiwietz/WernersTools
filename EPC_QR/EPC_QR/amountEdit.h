@@ -1,6 +1,13 @@
 #pragma once
 #include "EPCAmount.h"
 
+#include <array>
+
+namespace AmountEditDetail
+{
+    using Separator = std::array<wchar_t, 4>;
+}
+
 class AmountEdit : public CEdit
 {
 public:
@@ -19,8 +26,8 @@ protected:
     afx_msg LRESULT OnPaste( WPARAM wParam, LPARAM lParam );
 
 private:
-    wchar_t decSep{ L',' };
-    wchar_t thouSep{ L'.' };
+    AmountEditDetail::Separator decSep;
+    AmountEditDetail::Separator thouSep;
 
     CString FormatLive( const CString& raw ) const;
     void ReformatKeepCaret();

@@ -86,9 +86,8 @@ namespace
 
 		explicit operator bool() const noexcept { return Success(this->error); }
 
-		template<typename U = T>
-		auto c_str() const noexcept -> decltype( StringData( std::declval<U const&>() ) )
-			requires std::is_same_v<U, T>
+		auto c_str() const noexcept
+			requires requires( T const& value ) { StringData( value ); }
 		{
 			return StringData( this->value );
 		}

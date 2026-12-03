@@ -213,6 +213,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="AccountInfoStore.h" />
+    <ClInclude Include="boolguard.h" />
     <ClInclude Include="DataBlobGuard.h" />
     <ClInclude Include="BicDatabase.h" />
     <ClInclude Include="amountEdit.h" />
