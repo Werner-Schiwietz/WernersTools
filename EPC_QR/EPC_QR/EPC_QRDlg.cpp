@@ -131,6 +131,7 @@ void EPC_QRDlg::DoDataExchange( CDataExchange* pDX )
 {
     CDialogEx::DoDataExchange( pDX );
 	DDX_Control( pDX, IDC_ORCODE, this->qrCodeCtrl );
+	DDX_Control( pDX, IDC_TAB_INPUT, this->inputTabs );
 	DDX_Control( pDX, IDC_EDIT_IBAN, this->ibanEdit );
 	DDX_Control( pDX, IDC_EDIT_BIC, this->bicEdit );
 	DDX_Control( pDX, IDC_EDIT_AMOUNT, this->amountEdit );
@@ -146,6 +147,8 @@ BEGIN_MESSAGE_MAP( EPC_QRDlg, CDialogEx )
     ON_BN_CLICKED( IDC_BTN_TOCLIPBOARD, &OnToClipboard )
     ON_BN_CLICKED( IDC_BTN_UPDATE_BIC_DATABASE, &OnUpdateBicDatabase )
     ON_BN_CLICKED( IDC_BTN_RECENT_ACCOUNTS, &OnManageRecentAccounts )
+    ON_NOTIFY( TCN_SELCHANGE, IDC_TAB_INPUT, &OnInputTabChanged )
+    ON_WM_CTLCOLOR()
     ON_WM_TIMER()
     ON_EN_CHANGE(IDC_EDIT_NAME,      &OnInputChanged)
     ON_EN_CHANGE(IDC_EDIT_IBAN,      &OnIbanChanged)
@@ -153,11 +156,29 @@ BEGIN_MESSAGE_MAP( EPC_QRDlg, CDialogEx )
     ON_EN_CHANGE(IDC_EDIT_AMOUNT,    &OnInputChanged)
     ON_EN_CHANGE(IDC_EDIT_REF,		 &OnInputChanged)
     ON_EN_CHANGE(IDC_EDIT_PURPOSE,	 &OnInputChanged)
+    ON_EN_CHANGE(IDC_EDIT_TEXT_INPUT, &OnInputChanged)
 END_MESSAGE_MAP()
 
 BOOL EPC_QRDlg::OnInitDialog()
 {
     CDialogEx::OnInitDialog();
+
+    this->inputTabs.InsertItem( 0, LoadResourceString( IDS_INPUT_TAB_SEPA ) );
+    this->inputTabs.InsertItem( 1, LoadResourceString( IDS_INPUT_TAB_TEXT ) );
+
+    CRect tabContent;
+    this->inputTabs.GetClientRect( &tabContent );
+    this->inputTabs.AdjustRect( FALSE, &tabContent );
+    this->inputTabs.MapWindowPoints( this, &tabContent );
+
+    CRect qrRect;
+    this->qrCodeCtrl.GetWindowRect( &qrRect );
+    this->ScreenToClient( &qrRect );
+    this->qrCodeCtrl.SetWindowPos( nullptr, qrRect.left, tabContent.top, qrRect.Width(), tabContent.Height(),
+                                  SWP_NOZORDER | SWP_NOACTIVATE );
+
+    this->UpdateInputTab();
+    static_cast<CEdit*>( this->GetDlgItem( IDC_EDIT_TEXT_INPUT ) )->SetCueBanner( _T("Zum Beispiel eine Browseradresse") );
 
     CMenu* sysMenu = this->GetSystemMenu( FALSE );
     if( sysMenu != nullptr )
@@ -252,7 +273,10 @@ BOOL EPC_QRDlg::PreTranslateMessage( MSG* msg )
     if( msg->message == WM_KEYDOWN && msg->wParam == VK_RETURN )
     {
         CWnd* focused = this->GetFocus();
-        if( focused != nullptr && focused->GetDlgCtrlID() != IDC_EDIT_PURPOSE )
+        bool shiftPressed = ( ::GetKeyState( VK_SHIFT ) & 0x8000 ) != 0;
+        bool insertTextLineBreak = focused != nullptr &&
+            focused->GetDlgCtrlID() == IDC_EDIT_TEXT_INPUT && shiftPressed;
+        if( focused != nullptr && focused->GetDlgCtrlID() != IDC_EDIT_PURPOSE && !insertTextLineBreak )
         {
             UINT dlgCode = static_cast<UINT>( focused->SendMessage( WM_GETDLGCODE ) );
             if( ( dlgCode & DLGC_BUTTON ) == 0 )
@@ -550,6 +574,50 @@ void EPC_QRDlg::OnInputChanged()
     this->ScheduleQrCodeUpdate();
 }
 
+void EPC_QRDlg::OnInputTabChanged( NMHDR*, LRESULT* result )
+{
+    this->UpdateInputTab();
+    this->UpdateQrCode();
+    *result = 0;
+}
+
+HBRUSH EPC_QRDlg::OnCtlColor( CDC* dc, CWnd* wnd, UINT controlColor )
+{
+    if( controlColor == CTLCOLOR_STATIC && wnd != nullptr )
+    {
+        switch( wnd->GetDlgCtrlID() )
+        {
+            case IDC_STATIC_RECENT_ACCOUNTS:
+            case IDC_STATIC_NAME:
+            case IDC_STATIC_IBAN:
+            case IDC_STATIC_BIC:
+            case IDC_STATIC_AMOUNT:
+            case IDC_STATIC_REF:
+            case IDC_STATIC_PURPOSE:
+            case IDC_STATIC_TEXT_INPUT:
+                dc->SetBkMode( TRANSPARENT );
+                return reinterpret_cast<HBRUSH>( ::GetStockObject( HOLLOW_BRUSH ) );
+        }
+    }
+    return CDialogEx::OnCtlColor( dc, wnd, controlColor );
+}
+
+void EPC_QRDlg::UpdateInputTab()
+{
+    bool showSepa = this->GetActiveRegister() == InputTab::sepa;
+    constexpr UINT sepaControlIds[] = {
+        IDC_STATIC_RECENT_ACCOUNTS, IDC_BTN_RECENT_ACCOUNTS,
+        IDC_STATIC_NAME, IDC_EDIT_NAME, IDC_STATIC_IBAN, IDC_EDIT_IBAN,
+        IDC_STATIC_BIC, IDC_EDIT_BIC, IDC_STATIC_AMOUNT, IDC_EDIT_AMOUNT,
+        IDC_STATIC_REF, IDC_EDIT_REF, IDC_STATIC_PURPOSE, IDC_EDIT_PURPOSE,
+        IDC_BTN_UPDATE_BIC_DATABASE
+    };
+    for( UINT controlId : sepaControlIds )
+        this->GetDlgItem( controlId )->ShowWindow( showSepa ? SW_SHOW : SW_HIDE );
+    this->GetDlgItem( IDC_STATIC_TEXT_INPUT )->ShowWindow( showSepa ? SW_HIDE : SW_SHOW );
+    this->GetDlgItem( IDC_EDIT_TEXT_INPUT )->ShowWindow( showSepa ? SW_HIDE : SW_SHOW );
+}
+
 void EPC_QRDlg::ScheduleQrCodeUpdate()
 {
     this->KillTimer( qrUpdateTimerId );
@@ -568,15 +636,28 @@ void EPC_QRDlg::OnTimer( UINT_PTR timerId )
     CDialogEx::OnTimer( timerId );
 }
 
+EPC_QRDlg::InputTab EPC_QRDlg::GetActiveRegister()
+{
+	int selectedIndex = this->inputTabs.GetCurSel();
+	if(selectedIndex == static_cast<int>(InputTab::sepa))
+		return InputTab::sepa;
+	else if(selectedIndex == static_cast<int>(InputTab::text))
+		return InputTab::text;
+
+	ASSERT( !"Unexpected tab index in GetActiveRegister" );
+	return InputTab::sepa; // Fallback, falls ein ungültiger Index zurückgegeben wird
+}
+
 void EPC_QRDlg::UpdateQrCode()
 {
-    this->KillTimer( qrUpdateTimerId );
-	if( this->inputTabs.GetCurSel() == static_cast<int>( InputTab::text ) )
-	{
+	this->KillTimer( qrUpdateTimerId );
+
+	if( this->GetActiveRegister() == InputTab::sepa )
+		this->UpdateSepaQrCode();
+	else if( this->GetActiveRegister() == InputTab::text )
 		this->UpdateTextQrCode();
-		return;
-	}
-	this->UpdateSepaQrCode();
+	else
+		ASSERT( !"Unexpected input tab in UpdateQrCode" );
 }
 
 void EPC_QRDlg::UpdateTextQrCode()
@@ -594,14 +675,8 @@ void EPC_QRDlg::UpdateSepaQrCode()
 	CString iban, reference, purpose;
 	this->GetDlgItemText( IDC_EDIT_IBAN, iban );
 	this->GetDlgItemText( IDC_EDIT_REF, reference );
-    this->GetDlgItemText( IDC_EDIT_PURPOSE, purpose );
+	this->GetDlgItemText( IDC_EDIT_PURPOSE, purpose );
 
-	auto notvalid = [this]()
-	{
-		lastEpcPayload.Empty();
-        qrCodeCtrl.ShowWindow(SW_HIDE); // Oder leeres Bild setzen
-		this->GetDlgItem(IDC_BTN_TOCLIPBOARD)->EnableWindow(FALSE);
-	};
 	auto insertAsterix = [](CString const & labelin )->CString
 	{
 		auto label = labelin;
@@ -617,35 +692,44 @@ void EPC_QRDlg::UpdateSepaQrCode()
 	this->GetDlgItem( IDC_EDIT_PURPOSE )->EnableWindow( not hasRef );
 	this->GetDlgItem( IDC_EDIT_REF)->EnableWindow( not hasPurpose );
 
-	auto spec = FindSepaSpecIndex(iban);
-	if( not spec.valid() ) return notvalid();
+	auto spec = FindSepaSpecIndex( iban );
+	if( not spec.valid() )
+		return this->ClearQrCode();
 	if( spec.bicRequired )
 	{
-		this->SetDlgItemText( IDC_STATIC_BIC, insertAsterix(this->baseBicLabel) );
-		static_cast<CEdit*>( this->GetDlgItem( IDC_EDIT_BIC) )->SetCueBanner( _T("Pflichtfeld") );
+		this->SetDlgItemText( IDC_STATIC_BIC, insertAsterix( this->baseBicLabel ) );
+		static_cast<CEdit*>( this->GetDlgItem( IDC_EDIT_BIC ) )->SetCueBanner( _T("Pflichtfeld") );
 	}
 	else
 	{
 		static_cast<CEdit*>( this->GetDlgItem( IDC_EDIT_BIC ) )->SetCueBanner( _T("Optional (Pflicht außerhalb EWR)") );
-		this->SetDlgItemText(IDC_STATIC_BIC,this->baseBicLabel);
+		this->SetDlgItemText( IDC_STATIC_BIC, this->baseBicLabel );
 	}
 
-	if( decltype(auto) amount = amountEdit.GetAmount(); not amount || amount.IsEmpty() )
-		return notvalid();
+	if( decltype(auto) amount = this->amountEdit.GetAmount(); not amount || amount.IsEmpty() )
+		return this->ClearQrCode();
 
+	auto payload = this->GenerateEPCString();
+	if( not payload )
+		return this->ClearQrCode();
 
-    // EPC-Payload zusammenbauen
-    auto payload = GenerateEPCString();
-	if( not payload ) return notvalid();
+	this->DisplayQrCode( payload );
+}
 
-    // Flackern & doppelte Berechnung (z.B. durch ReformatKeepCaret) vermeiden
-    if (payload == lastEpcPayload)
-        return;
+void EPC_QRDlg::DisplayQrCode( EPCString const& payload )
+{
+	if( payload == this->lastEpcPayload )
+		return;
 
+	this->lastEpcPayload = payload;
+	this->GenerateQr( payload );
+	this->qrCodeCtrl.ShowWindow( SW_SHOW );
+	this->GetDlgItem( IDC_BTN_TOCLIPBOARD )->EnableWindow( TRUE );
+}
 
-    // QR-Code neu generieren und anzeigen
-    lastEpcPayload = payload;
-    GenerateQr(payload);
-    qrCodeCtrl.ShowWindow(SW_SHOW);
-	this->GetDlgItem(IDC_BTN_TOCLIPBOARD)->EnableWindow(TRUE);
+void EPC_QRDlg::ClearQrCode()
+{
+	this->lastEpcPayload.Empty();
+	this->qrCodeCtrl.ShowWindow( SW_HIDE );
+	this->GetDlgItem( IDC_BTN_TOCLIPBOARD )->EnableWindow( FALSE );
 }

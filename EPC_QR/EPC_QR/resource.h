@@ -28,6 +28,9 @@
 #define IDC_BTN_RECENT_ACCOUNTS         1018
 #define IDC_STATIC_RECENT_ACCOUNTS      1019
 #define IDC_BTN_UPDATE_BIC_DATABASE     1020
+#define IDC_TAB_INPUT                   1021
+#define IDC_STATIC_TEXT_INPUT           1022
+#define IDC_EDIT_TEXT_INPUT             1023
 #define IDD_SORTABLE_LIST_DIALOG        103
 #define IDC_SORTABLE_LIST               1100
 #define IDC_SORTABLE_DELETE             1101
@@ -109,6 +112,8 @@
 #define IDS_ACCOUNT_PICKER_OPEN_FAILED    8096
 #define IDS_ACCOUNT_DIALOG_TITLE          8097
 #define IDS_RECENT_ACCOUNT_SELECT_BUTTON   8098
+#define IDS_INPUT_TAB_SEPA                 8099
+#define IDS_INPUT_TAB_TEXT                 8100
 
 // Next default values for new objects
 // 

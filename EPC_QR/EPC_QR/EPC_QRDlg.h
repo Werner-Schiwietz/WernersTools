@@ -9,6 +9,7 @@
 #include "SortableListDialog.h"
 
 #include <optional>
+#include <afxcmn.h>
 
 class EPC_QRDlg : public CDialogEx
 {
@@ -36,13 +37,26 @@ protected:
 	afx_msg void OnIbanChanged();
 	afx_msg void OnManageRecentAccounts();
 	afx_msg void OnInputChanged();
+	afx_msg void OnInputTabChanged( NMHDR* header, LRESULT* result );
+	afx_msg HBRUSH OnCtlColor( CDC* dc, CWnd* wnd, UINT controlColor );
 	afx_msg void OnTimer( UINT_PTR timerId );
 	afx_msg void OnContextMenu( CWnd* wnd, CPoint point );
-    DECLARE_MESSAGE_MAP()
+	DECLARE_MESSAGE_MAP()
 
 private:
+	enum class InputTab : int
+	{
+		sepa = 0,
+		text = 1
+	};
+	InputTab							GetActiveRegister();
+	void                                UpdateInputTab();
 	void								ScheduleQrCodeUpdate();
 	void								UpdateQrCode();
+	void                                UpdateSepaQrCode();
+	void                                UpdateTextQrCode();
+	void                                DisplayQrCode( EPCString const& payload );
+	void                                ClearQrCode();
 	void                                SaveAccountInfoIfChanged();
 	void                                UpdateRecentAccountsCombo( AccountInfo const* selectedAccount = nullptr );
 	void                                ApplyRecentAccountChanges( std::optional<std::size_t> selectedKey,
@@ -53,6 +67,7 @@ private:
 private:
 	HICON			icon;
 	GiroCodeCtrl	qrCodeCtrl;
+	CTabCtrl        inputTabs;
 	IbanEdit		ibanEdit;
 	UppercaseEdit	bicEdit;
 	AmountEdit		amountEdit;
