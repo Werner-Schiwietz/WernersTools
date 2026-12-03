@@ -571,12 +571,29 @@ void EPC_QRDlg::OnTimer( UINT_PTR timerId )
 void EPC_QRDlg::UpdateQrCode()
 {
     this->KillTimer( qrUpdateTimerId );
-    CString name, iban, bic, amountText, reference, purpose;
-    this->GetDlgItemText( IDC_EDIT_NAME,    name );
-    this->GetDlgItemText( IDC_EDIT_IBAN,    iban );
-    this->GetDlgItemText( IDC_EDIT_BIC,     bic );
-    this->GetDlgItemText( IDC_EDIT_AMOUNT,  amountText );
-    this->GetDlgItemText( IDC_EDIT_REF,     reference );
+	if( this->inputTabs.GetCurSel() == static_cast<int>( InputTab::text ) )
+	{
+		this->UpdateTextQrCode();
+		return;
+	}
+	this->UpdateSepaQrCode();
+}
+
+void EPC_QRDlg::UpdateTextQrCode()
+{
+	CString text;
+	this->GetDlgItemText( IDC_EDIT_TEXT_INPUT, text );
+	if( text.IsEmpty() )
+		return this->ClearQrCode();
+
+	this->DisplayQrCode( EPCString{ text } );
+}
+
+void EPC_QRDlg::UpdateSepaQrCode()
+{
+	CString iban, reference, purpose;
+	this->GetDlgItemText( IDC_EDIT_IBAN, iban );
+	this->GetDlgItemText( IDC_EDIT_REF, reference );
     this->GetDlgItemText( IDC_EDIT_PURPOSE, purpose );
 
 	auto notvalid = [this]()
