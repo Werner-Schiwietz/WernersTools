@@ -61,6 +61,7 @@ private:
 	std::optional<std::size_t> initialSelectedKey;
 	ApplyHandler applyHandler;
 	CWnd* parentWindow{};
+	CWnd* anchorWindow{};
 	int initialClientWidth{};
 	int sortColumn{ -1 };
 	bool sortAscending{ true };

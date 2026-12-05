@@ -50,6 +50,8 @@ bool SortableListDialog::ShowDropdown( CWnd* anchor, ApplyHandler handler )
 	if( this->GetSafeHwnd() == nullptr && not this->Create( IDD_SORTABLE_LIST_DIALOG, this->parentWindow ) )
 		return false;
 
+	this->anchorWindow = anchor;
+
 	this->applyHandler = std::move( handler );
 	this->RebuildList();
 	this->UpdateActionButtons();
@@ -138,7 +140,22 @@ void SortableListDialog::OnActivate( UINT state, CWnd* otherWindow, BOOL minimiz
 {
 	CDialogEx::OnActivate( state, otherWindow, minimized );
 	if( state == WA_INACTIVE )
+	{
+		if( this->anchorWindow != nullptr && this->anchorWindow->GetSafeHwnd() )
+		{
+			if( otherWindow == this->anchorWindow )
+				return;//hier kommen wir nie rein, weil otherWindow der dialog ist, nicht der button
+			else
+			{
+				CPoint cursorPos;
+				CRect anchorRect;
+				this->anchorWindow->GetWindowRect(&anchorRect);
+				if( GetCursorPos( &cursorPos ) && anchorRect.PtInRect( cursorPos ) )
+					return;
+			}
+		}
 		this->ShowWindow( SW_HIDE );
+	}
 }
 
 void SortableListDialog::OnColumnClick( NMHDR* notification, LRESULT* result )
